@@ -88,6 +88,7 @@ export class AllocationDashboard extends Component {
     }
     async refresh() {
         const generation = this.latest.next();
+        this.state.page = 0;
         this.state.loading = true;
         this.state.data = null;
         this.state.error = "";
