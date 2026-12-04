@@ -70,3 +70,7 @@ restriction_performance_source,performance batch access,gt.allocation.performanc
 access_performance_user,performance user,gt.allocation.performance.report,group_user,r,
 access_performance_manager,performance manager,gt.allocation.performance.report,group_manager,r,
 access_performance_auditor,performance auditor,gt.allocation.performance.report,group_auditor,r,
+restriction_line_performance_company,line performance companies,gt.allocation.line.performance,,r,"[('company_id','in',company_ids)]"
+access_line_performance_user,line performance user,gt.allocation.line.performance,group_user,r,
+access_line_performance_manager,line performance manager,gt.allocation.line.performance,group_manager,r,
+access_line_performance_auditor,line performance auditor,gt.allocation.line.performance,group_auditor,r,
