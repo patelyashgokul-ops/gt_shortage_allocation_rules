@@ -277,8 +277,12 @@ class Event(models.Model):
     _order = 'id'
     _check_company_auto = True
 
-    batch_id = fields.Many2one('gt.allocation.batch', required=True, ondelete='restrict', check_company=True)
-    company_id = fields.Many2one(related='batch_id.company_id', store=True)
+    batch_id = fields.Many2one('gt.allocation.batch', ondelete='restrict', check_company=True)
+    company_id = fields.Many2one('res.company', required=True, readonly=True, ondelete='restrict')
+    scope_id = fields.Many2one('gt.allocation.scope', readonly=True, check_company=True, ondelete='restrict')
+    native_move_ids = fields.Many2many('stock.move', readonly=True, check_company=True)
+    execution_reference = fields.Char(readonly=True)
+    _origin_required = models.Constraint('CHECK(batch_id IS NOT NULL OR scope_id IS NOT NULL)', 'An audit event requires a batch or managed scope.')
     event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution', 'execution_requested', 'execution_blocked', 'entitlement_consumption', 'entitlement_cancellation', 'reservation_release', 'operational_reconciliation', 'backorder_transfer', 'scope_retirement', 'normal_stock_release', 'normal_stock_authorization', 'reservation_discrepancy', 'partial_delivery_reconciliation')], required=True)
     actor_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     event_timestamp = fields.Datetime(required=True)
@@ -303,7 +307,29 @@ class Event(models.Model):
         # Private ORM method: RPC cannot call it; no client-controlled bypass flag.
         batch.ensure_one()
         batch.check_access('write')
-        return super(Event, self.sudo()).create({'batch_id': batch.id, 'event_type': event_type, 'actor_id': self.env.uid, 'event_timestamp': fields.Datetime.now(), 'previous_state': previous_state, 'new_state': new_state, 'reason': reason, 'old_values': old_values, 'new_values': new_values, 'source_fingerprint': batch.source_fingerprint, 'review_revision': batch.review_revision, 'replacement_batch_id': (new_values or {}).get('replacement_batch_id')})
+        return super(Event, self.sudo()).create({'batch_id': batch.id, 'company_id': batch.company_id.id,
+            'scope_id': batch.managed_scope_id.id, 'event_type': event_type, 'actor_id': self.env.uid,
+            'event_timestamp': fields.Datetime.now(), 'previous_state': previous_state, 'new_state': new_state,
+            'reason': reason, 'old_values': old_values, 'new_values': new_values,
+            'source_fingerprint': batch.source_fingerprint, 'review_revision': batch.review_revision,
+            'execution_reference': batch.execution_reference,
+            'native_move_ids': [fields.Command.set((new_values or {}).get('moves') or
+                ([(new_values or {})['move_id']] if (new_values or {}).get('move_id') else batch.source_move_ids.ids))],
+            'replacement_batch_id': (new_values or {}).get('replacement_batch_id')})
+
+    def _record_scope(self, scope, kind, reason, old=None, new=None):
+        scope.ensure_one()
+        return super(Event, self.sudo()).create(dict(scope_id=scope.id, company_id=scope.company_id.id,
+            event_type=kind, actor_id=self.env.uid, event_timestamp=fields.Datetime.now(), reason=reason,
+            old_values=old, new_values=new, native_move_ids=[fields.Command.set(scope.hold_ids.move_ids.ids)]))
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if operation == 'read':
+            domain &= Domain('native_move_ids', 'not any!', ~Domain('id', 'access', 'read'))
+            domain &= Domain('native_move_ids', 'not any!', Domain('picking_id', '!=', False) & ~Domain('picking_id', 'access', 'read'))
+        return domain
 
     def write(self, vals):
         raise AccessError('Audit events are immutable.')
