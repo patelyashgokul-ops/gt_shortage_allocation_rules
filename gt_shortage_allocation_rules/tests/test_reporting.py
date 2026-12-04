@@ -63,6 +63,13 @@ class TestReporting(AllocationCase):
         self.assertEqual(after['quantities']['reserved'], 60)
         self.assertEqual(after['quantities']['coverage'], 30)
         self.assertEqual(after['historical_groups'][0]['accuracy'], 100)
+        self.warehouse.out_type_id.reservation_method = 'at_confirm'
+        native_before = self.native()
+        unavailable = self.report()
+        self.assertTrue(unavailable['diagnostics'])
+        self.assertIsNone(unavailable['quantities'])
+        self.assertTrue(all(row['status_code'] == 'review' for row in unavailable['reconciliation']))
+        self.assertEqual(native_before, self.native())
 
     def test_reporting_auditor_reads_cannot_simulate(self):
         self.proposal()
