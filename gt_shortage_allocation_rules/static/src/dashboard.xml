@@ -14,7 +14,7 @@
             <section class="gt_allocation_filters" t-if="this.state.options" aria-label="Reporting filters">
                 <label t-foreach="this.recordFilters" t-as="filter" t-key="filter.key" class="form-label">
                     <t t-out="filter.label"/>
-                    <select class="form-select" t-att-value="this.state.filters[filter.key] || ''" t-on-change="(ev) =&gt; this.changeFilter(filter.key, ev)">
+                    <select class="form-select" t-att-data-filter-key="filter.key" t-att-aria-label="filter.label" t-att-value="this.state.filters[filter.key] || ''" t-on-change="(ev) =&gt; this.changeFilter(filter.key, ev)">
                         <option t-if="filter.key !== 'company_id'" value="">All</option>
                         <option t-foreach="this.state.options[filter.source]" t-as="option" t-key="option.id" t-att-value="option.id"><t t-out="option.name"/></option>
                     </select>
