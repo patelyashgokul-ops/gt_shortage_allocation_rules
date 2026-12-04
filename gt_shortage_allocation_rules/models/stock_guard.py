@@ -442,7 +442,7 @@ class Quant(models.Model):
         if scopes and 'quantity' in values and not permitted({'quant'}):
             for scope in scopes:
                 holds = self.env['gt.allocation.hold'].sudo().search([
-                    ('scope_id', '=', scope.id), ('move_ids.state', 'not in', ['done', 'cancel'])], limit=20001)
+                    ('scope_id', '=', scope.id), ('move_ids', 'any', [('state', 'not in', ['done', 'cancel'])])], limit=20001)
                 if len(holds) > 20000:
                     raise ValidationError('Native adjustment requires a narrower managed reconciliation scope.')
                 try:

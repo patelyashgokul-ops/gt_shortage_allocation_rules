@@ -536,6 +536,17 @@ class TestOperations(AllocationCase):
         self.assertEqual(batch.entitlement_ids.consumed_qty, 50)
         self.assertEqual(batch.entitlement_ids.remaining_qty, 10)
         self.assertEqual(len(batch.entitlement_ids), 1)
+        self.stock_fixture(self.warehouse, self.product, -1)
+        self.assertTrue(hold.attention)
+        release = self.wizard(batch, 'controlled_release')
+        release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=1,
+            reason='Release excess native reservation after count correction on a repeated backorder lineage.'))
+        release.action_confirm()
+        self.assertFalse(hold.attention)
+        self.assertEqual(remaining.quantity, 9)
+        self.assertEqual(batch.actual_reserved_quantity, 60)
+        self.assertEqual(batch.entitlement_ids.consumed_qty, 50)
+        self.assertEqual(batch.entitlement_ids.released_qty, 1)
 
     def test_operations_repeated_allocation_cycles(self):
         self.stock_fixture(self.warehouse, self.product, 40)
@@ -602,6 +613,24 @@ class TestOperations(AllocationCase):
         self.assertEqual(first.current_managed_reserved, 40)
         self.assertEqual(second.current_managed_reserved, 20)
         self.assertEqual(move.gt_allocation_hold_id._authorization(), 60)
+        self.deliver(move, 40)
+        backorder = move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        backorder.write({'quantity': 0, 'picked': False})
+        third = first._save_simulation(first.company_id, first.warehouse_id, first.product_id)
+        third.action_submit()
+        self.wizard(third, 'approve').action_confirm()
+        self.apply(third)
+        self.assertEqual(third.state, 'approved')
+        self.assertFalse(third.entitlement_ids)
+        self.assertEqual(backorder.quantity, 0)
+        release = self.wizard(second, 'controlled_release')
+        release.write(dict(entitlement_id=second.entitlement_ids.id, quantity=20, retire_missing=True,
+            reason='Retire remaining unreserved coverage on a native backorder before its next allocation cycle.'))
+        release.action_confirm()
+        self.apply(third)
+        self.assertEqual(third.state, 'applied')
+        self.assertEqual(backorder.quantity, 20)
+        self.assertEqual(third.current_managed_reserved, 20)
 
     def test_operations_unsupported_manual_split_merge(self):
         batch, move = self.single()

@@ -156,7 +156,7 @@ class Batch(models.Model):
         holds._native_consistency()
         if any(self.line_ids.mapped('approved_qty')):
             active = self.env['gt.allocation.hold'].sudo().search([
-                ('scope_id', '=', scope.id), ('move_ids.state', 'not in', ['done', 'cancel'])], order='id', limit=20001)
+                ('scope_id', '=', scope.id), ('move_ids', 'any', [('state', 'not in', ['done', 'cancel'])])], order='id', limit=20001)
             if len(active) > 20000:
                 raise ValidationError('ENTITLEMENT_INCONSISTENCY: narrow the active managed scope before execution.')
             if any(self.product_id.uom_id.compare(h._authorization(), h._reserved()) > 0 for h in active):
