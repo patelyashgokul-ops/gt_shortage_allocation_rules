@@ -53,15 +53,30 @@ class Move(models.Model):
         return super().default_get([name for name in names if not name.startswith('gt_allocation_')])
 
     def _gt_enroll_new(self):
+        candidates = self.filtered(lambda m: not m.sudo().gt_allocation_hold_id and m.sale_line_id and m.location_dest_id.usage == 'customer')
+        prior = self.env['gt.allocation.hold'].sudo().search([
+            ('sale_line_id', 'in', candidates.sale_line_id.ids), ('scope_id.state', '=', 'active')], order='id', limit=20001) if candidates else self.env['gt.allocation.hold'].sudo()
+        if len(prior) > 20000:
+            raise ValidationError('Managed sales lineage exceeds the supported bounded operation size.')
+        scopes_by_sale = {hold.sale_line_id.id: hold.scope_id for hold in prior}
         for move in self:
-            if (move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer' or
-                    move.origin_returned_move_id or move.procure_method != 'make_to_stock' or
+            if move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer':
+                continue
+            previous_scope = scopes_by_sale.get(move.sale_line_id.id)
+            if previous_scope and (move.company_id != previous_scope.company_id or move.product_id != previous_scope.product_id or
+                    move.location_id != previous_scope.warehouse_id.lot_stock_id or move.picking_type_id != previous_scope.warehouse_id.out_type_id or
+                    move.origin_returned_move_id or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or
+                    move.is_scrap or move.restrict_partner_id or move.picking_id.owner_id):
+                raise ValidationError('Managed sales demand cannot escape its authorization through another operation, return flag or unsupported procurement route. Use a supported allocation or controlled native resolution.')
+            if (move.procure_method != 'make_to_stock' or
                     move.move_orig_ids or move.move_dest_ids or move.is_scrap or move.restrict_partner_id or move.picking_id.owner_id):
                 continue
             scopes = self.env['gt.allocation.scope'].sudo().search([
                 ('state', '=', 'active'), ('company_id', '=', move.company_id.id), ('product_id', '=', move.product_id.id),
                 ('warehouse_id.out_type_id', '=', move.picking_type_id.id)], limit=1)
             if scopes:
+                if move.origin_returned_move_id:
+                    raise ValidationError('An outgoing customer return flag does not authorize additional managed sales delivery. Genuine customer returns into stock remain supported.')
                 # A new move never acquires a later reservation as baseline.
                 self.env['gt.allocation.hold']._enroll(scopes, move, baseline=0)
 

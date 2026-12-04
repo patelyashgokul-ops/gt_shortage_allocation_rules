@@ -127,12 +127,14 @@ class TestStockExecution(AllocationCase):
         batch = self.approved()
         native = self.native()
         move_class = type(batch.line_ids.stock_move_id)
-        original = move_class._update_reserved_quantity
+        # Inject below the authorization cap: asking the guarded adapter for
+        # too much merely caps safely and does not emulate a faulty native API.
+        original = move_class._update_reserved_quantity_vals
         for difference in (-1, 1):
             def reserve(move, need, *args, **kwargs):
                 return original(move, need + difference, *args, **kwargs)
-            with patch.object(move_class, '_update_reserved_quantity', reserve):
-                with self.assertRaisesRegex(ValidationError, 'exact approved'):
+            with patch.object(move_class, '_update_reserved_quantity_vals', reserve):
+                with self.assertRaisesRegex(ValidationError, 'exact approved|UNAUTHORIZED_RESERVATION'):
                     self.probe(batch)
             self.assertEqual(native, self.native())
 

@@ -186,7 +186,7 @@ class Hold(models.Model):
     company_id = fields.Many2one(related='scope_id.company_id', store=True)
     product_id = fields.Many2one(related='scope_id.product_id', store=True)
     root_move_id = fields.Many2one('stock.move', required=True, check_company=True, ondelete='restrict')
-    sale_line_id = fields.Many2one('sale.order.line', required=True, check_company=True, ondelete='restrict')
+    sale_line_id = fields.Many2one('sale.order.line', required=True, check_company=True, ondelete='restrict', index=True)
     commercial_partner_id = fields.Many2one('res.partner', required=True, ondelete='restrict')
     move_ids = fields.One2many('stock.move', 'gt_allocation_hold_id', readonly=True)
     entitlement_ids = fields.One2many('gt.allocation.entitlement', 'hold_id', readonly=True)

@@ -419,6 +419,19 @@ class TestOperations(AllocationCase):
         batch, move = self.single()
         self.apply(batch)
         before = self.native()
+        # A client-supplied native return flag or alternate operation must not
+        # detach existing managed sale demand from its persistent hold.
+        values = dict(product_id=self.product.id, uom_id=self.product.uom_id.id, product_uom_qty=100,
+            company_id=self.env.company.id, sale_line_id=move.sale_line_id.id,
+            location_id=move.location_id.id, location_dest_id=move.location_dest_id.id,
+            picking_type_id=move.picking_type_id.id, procure_method='make_to_stock')
+        for extra in ({'origin_returned_move_id': move.id}, {'procure_method': 'make_to_order'},
+                      {'picking_type_id': self.warehouse.int_type_id.id},
+                      {'location_id': self.warehouse.wh_output_stock_loc_id.id}):
+            with self.assertRaises(ValidationError):
+                self.env['stock.move'].with_user(self.operator).create(dict(values, **extra))
+        self.assertEqual(before, self.native())
+        before = self.native()
         with self.assertRaises(ValidationError):
             self.env['stock.move.line'].create(dict(picking_id=move.picking_id.id, product_id=self.product.id,
                 uom_id=self.product.uom_id.id, quantity=10, location_id=move.location_id.id, location_dest_id=move.location_dest_id.id))
@@ -622,15 +635,19 @@ class TestOperations(AllocationCase):
         self.assertEqual(len(batch.entitlement_ids), 2)
 
     def test_operations_actual_shortfall_excess_and_false_return(self):
-        batch, move = self.single()
+        batch = self.approved()
+        move = batch.line_ids.stock_move_id
         before = self.native()
         original = type(move)._update_reserved_quantity
-        for mode in ('short', 'excess', 'false'):
+        native_values = type(move)._update_reserved_quantity_vals
+        for mode in ('short', 'excess', 'false', 'native_excess'):
             def reserve(record, need, *args, **kwargs):
+                if mode == 'native_excess': return native_values(record, need+1, *args, **kwargs)
                 if mode == 'false': return need
                 if mode == 'short': return original(record, need-1, *args, **kwargs)
                 return original(record, need, *args, **kwargs)+1
-            with patch.object(type(move), '_update_reserved_quantity', reserve): self.apply(batch)
+            method = '_update_reserved_quantity_vals' if mode == 'native_excess' else '_update_reserved_quantity'
+            with patch.object(type(move), method, reserve): self.apply(batch)
             self.assertEqual(self.native(), before)
             current = batch.env['gt.allocation.engine']._collect(batch.company_id, batch.warehouse_id, batch.product_id)['source']
             self.assertEqual(current, batch.source_snapshot,
