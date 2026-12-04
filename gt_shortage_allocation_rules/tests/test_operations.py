@@ -710,6 +710,9 @@ class TestOperations(AllocationCase):
         for record, names in ((batch, ['execution_evidence']), (grants, ['applied_qty']), (events, ['reason'])):
             with self.assertRaises(AccessError): record.read(names)
         with self.assertRaises(AccessError): scope.action_reconcile()
+        own_info = move.with_user(self.operator).read(['gt_allocation_authorized', 'gt_allocation_pending'])[0]
+        self.assertEqual(own_info['gt_allocation_authorized'], 0)
+        self.assertEqual(own_info['gt_allocation_pending'], 0)
         restriction.unlink()
 
     def test_operations_mixed_owned_stock_excluded(self):

@@ -38,9 +38,20 @@ class Move(models.Model):
     gt_allocation_pending = fields.Float(compute='_gt_info', string='Unallocated demand')
     gt_allocation_reason = fields.Char(compute='_gt_info', string='Allocation control')
 
+    @api.depends('state', 'product_uom_qty', 'quantity', 'move_line_ids.quantity_product_uom',
+        'gt_allocation_hold_id.protected_qty', 'gt_allocation_hold_id.protected_consumed',
+        'gt_allocation_hold_id.protected_released', 'gt_allocation_hold_id.protected_cancelled',
+        'gt_allocation_hold_id.entitlement_ids.applied_qty', 'gt_allocation_hold_id.entitlement_ids.consumed_qty',
+        'gt_allocation_hold_id.entitlement_ids.released_qty', 'gt_allocation_hold_id.entitlement_ids.cancelled_qty')
     def _gt_info(self):
         for move in self:
             hold = move.sudo().gt_allocation_hold_id
+            if move.state in ('done', 'cancel'):
+                # A readable completed parent must not disclose current balances
+                # belonging to a separately restricted native backorder.
+                move.gt_allocation_protected = move.gt_allocation_authorized = move.gt_allocation_pending = 0
+                move.gt_allocation_reason = 'Completed or cancelled managed native move.' if hold else False
+                continue
             move.gt_allocation_protected = hold._protected_remaining() if hold else 0
             move.gt_allocation_authorized = hold._authorization() if hold else 0
             move.gt_allocation_pending = max(0, hold._outstanding()-hold._reserved()) if hold else 0
