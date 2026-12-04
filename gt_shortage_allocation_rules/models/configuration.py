@@ -28,6 +28,11 @@ class Priority(models.Model):
         raise AccessError('Archive priorities to preserve customer and allocation history.')
 
 
+class Company(models.Model):
+    _inherit = 'res.company'
+    allocation_lock_version = fields.Integer(default=0, groups='base.group_system')
+
+
 class Partner(models.Model):
     _inherit = 'res.partner'
 
@@ -63,6 +68,7 @@ class Policy(models.Model):
     effective_end = fields.Date()
     quota_ids = fields.One2many('gt.allocation.quota', 'policy_id', copy=True)
     description = fields.Text()
+    quota_lock_version = fields.Integer(default=0, copy=False, groups='base.group_system')
     revision = fields.Integer(default=1, required=True, copy=False)
     status = fields.Selection([('draft', 'Draft'), ('enabled', 'Enabled'), ('retired', 'Retired')], default='draft', required=True, copy=False)
     _revision_unique = models.Constraint('UNIQUE(company_id, code, revision)', 'Policy revision already exists.')
@@ -70,7 +76,7 @@ class Policy(models.Model):
     def _lock_scope(self):
         # Configuration-only serialization; never updates stock tables.
         for company in self.company_id.sorted('id'):
-            self.env.cr.execute('SELECT id FROM res_company WHERE id = %s FOR UPDATE', [company.id])
+            self.env.cr.execute('UPDATE res_company SET allocation_lock_version = COALESCE(allocation_lock_version, 0) + 1 WHERE id = %s', [company.id])
 
     @api.constrains('warehouse_id', 'company_id', 'product_id', 'effective_start', 'effective_end', 'status', 'active', 'revision')
     def _validate_policy(self):
@@ -154,7 +160,7 @@ class Quota(models.Model):
 
     def _lock_policies(self):
         for policy in self.policy_id.sorted('id'):
-            self.env.cr.execute('SELECT id FROM gt_allocation_policy WHERE id = %s FOR UPDATE', [policy.id])
+            self.env.cr.execute('UPDATE gt_allocation_policy SET quota_lock_version = COALESCE(quota_lock_version, 0) + 1 WHERE id = %s', [policy.id])
             if policy.status != 'draft':
                 raise AccessError('Quota history is immutable; create a new policy revision.')
 

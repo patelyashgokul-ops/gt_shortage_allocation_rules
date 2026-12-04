@@ -9,4 +9,5 @@
     'data': ['security/security.xml', 'security/ir.model.access.csv', 'views/allocation_views.xml'],
     'installable': True,
     'application': True,
+    'post_init_hook': 'post_init_hook',
 }
