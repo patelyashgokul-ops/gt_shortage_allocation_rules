@@ -15,7 +15,7 @@ class CloseWizard(models.TransientModel):
     _description = 'Close Reconciled Allocation'
 
     batch_id = fields.Many2one('gt.allocation.batch', required=True, readonly=True)
-    reason = fields.Text(required=True)
+    reason = fields.Text()
 
     @api.model_create_multi
     def create(self, values):
@@ -41,10 +41,10 @@ class ReleaseWizard(models.TransientModel):
     _description = 'Controlled Native Allocation Release'
 
     batch_id = fields.Many2one('gt.allocation.batch', required=True, readonly=True)
-    entitlement_id = fields.Many2one('gt.allocation.entitlement', required=True, domain="[('batch_id','=',batch_id)]")
-    quantity = fields.Float(required=True)
+    entitlement_id = fields.Many2one('gt.allocation.entitlement', domain="[('batch_id','=',batch_id)]")
+    quantity = fields.Float(default=0)
     retire_missing = fields.Boolean(string='Retire missing authorization without changing native stock')
-    reason = fields.Text(required=True)
+    reason = fields.Text()
 
     @api.model_create_multi
     def create(self, values):
@@ -67,6 +67,8 @@ class ReleaseWizard(models.TransientModel):
         batch._execution_lock()
         batch._require_state('applied')
         grant = self.entitlement_id
+        if not grant:
+            raise ValidationError('Select a verified allocation entitlement to release.')
         grant.check_access('read')
         if grant.batch_id != batch or grant.company_id != batch.company_id:
             raise AccessError('Select an entitlement belonging to this authorized batch.')

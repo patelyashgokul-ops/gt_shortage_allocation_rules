@@ -4,8 +4,8 @@
     <field name="name">gt.allocation.apply.wizard</field>
     <field name="model">gt.allocation.apply.wizard</field>
     <field name="arch" type="xml">
-      <form string="Allocation Execution Readiness">
-        <div class="alert alert-warning"><field name="execution_blocker" nolabel="1"/></div>
+      <form string="Confirm Apply Allocation">
+        <div class="alert alert-warning" role="alert"><field name="execution_blocker" nolabel="1"/></div>
         <group>
           <group><field name="batch_id"/><field name="company_id"/><field name="warehouse_id"/><field name="product_id"/><field name="policy_revision"/></group>
           <group><field name="approval_revision"/><field name="approval_fingerprint"/><field name="approved_total"/><field name="protected_total"/><field name="remaining_demand"/></group>
@@ -17,9 +17,30 @@
             <field name="remaining_qty"/><field name="product_uom_id"/>
           </list>
         </field>
-        <div>Confirmation revalidates availability and records the blocker. It does not reserve stock.</div>
-        <footer><button name="action_confirm" type="object" string="Revalidate and Record Blocker" class="btn-primary"/><button string="Cancel" special="cancel"/></footer>
+        <div>Confirm to reserve only the approved additional quantities through native stock operations.</div>
+        <footer><button name="action_confirm" type="object" string="Apply Allocation" class="btn-primary"/><button string="Cancel" special="cancel"/></footer>
       </form>
     </field>
+  </record>
+  <record id="view_allocation_release_wizard" model="ir.ui.view">
+    <field name="name">allocation.release.confirmation</field><field name="model">gt.allocation.release.wizard</field>
+    <field name="arch" type="xml"><form string="Controlled Allocation Release"><group>
+      <field name="batch_id"/><field name="entitlement_id" required="1"/><field name="quantity" required="1"/>
+      <field name="retire_missing"/><field name="reason" required="1"/>
+    </group><footer><button name="action_confirm" type="object" string="Confirm Release" class="btn-primary"/><button string="Cancel" special="cancel"/></footer></form></field>
+  </record>
+  <record id="view_allocation_close_wizard" model="ir.ui.view">
+    <field name="name">allocation.close.confirmation</field><field name="model">gt.allocation.close.wizard</field>
+    <field name="arch" type="xml"><form string="Close Reconciled Allocation"><group><field name="batch_id"/><field name="reason" required="1"/></group>
+      <div>Closure retains native delivery demand and all applicable managed allocation controls.</div>
+      <footer><button name="action_confirm" type="object" string="Close Allocation" class="btn-primary"/><button string="Cancel" special="cancel"/></footer></form></field>
+  </record>
+  <record id="view_allocation_normal_wizard" model="ir.ui.view">
+    <field name="name">allocation.normal.stock.confirmation</field><field name="model">gt.allocation.normal.wizard</field>
+    <field name="arch" type="xml"><form string="Authorize Normal-stock Release"><group>
+      <field name="scope_id"/><field name="available"/><field name="unmet"/><field name="protected"/><field name="customer_summary"/>
+      <field name="expected_revision"/><field name="expected_fingerprint"/>
+    </group><div>This operation is permitted only when current stock covers all supported unmet demand. Stock changes or an outstanding shortage approval block the complete release.</div>
+      <footer><button name="action_confirm" type="object" string="Authorize and Reserve All Unmet Demand" class="btn-primary"/><button string="Cancel" special="cancel"/></footer></form></field>
   </record>
 </odoo>
