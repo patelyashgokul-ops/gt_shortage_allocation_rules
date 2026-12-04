@@ -296,6 +296,11 @@ export class AllocationDashboard extends Component {
     }
     cell(row, key) {
         const value = row[key];
+        const selections = { priority: _t("Priority"), quota: _t("Quota"), proportional: _t("Proportional"), draft: _t("Draft"),
+            simulated: _t("Simulated"), submitted: _t("Submitted"), approved: _t("Approved"), applied: _t("Applied"),
+            stale: _t("Stale"), rejected: _t("Rejected"), cancelled: _t("Cancelled"), closed: _t("Closed"),
+            blocking: _t("Blocking"), warning: _t("Warning"), information: _t("Information") };
+        if (["state", "strategy", "severity"].includes(key)) return selections[value] || value || "—";
         if (["scheduled", "detected", "simulation_at", "approved_at", "applied_at", "earliest", "calculated_at"].includes(key)) return this.date(value);
         if (typeof value === "number") return this.fmt(value);
         if (typeof value === "boolean") return value ? _t("Yes") : _t("No");

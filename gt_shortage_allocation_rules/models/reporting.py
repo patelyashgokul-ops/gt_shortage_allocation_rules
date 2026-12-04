@@ -242,6 +242,9 @@ class Reporting(models.AbstractModel):
                 holds.check_access('read')
                 self._complete('stock.move', [('gt_allocation_hold_id', 'in', holds.ids)])
                 grants = self._complete('gt.allocation.entitlement', [('hold_id', 'in', holds.ids)])
+                grant_batches = defaultdict(set)
+                for grant in grants:
+                    grant_batches[grant.hold_id.id].add(grant.batch_id.name)
                 protected = {hold.id: min(hold._reserved(), hold._protected_remaining()) for hold in holds}
                 row = dict(id=scope.id, company=values['company_id'].display_name, warehouse=warehouse.display_name,
                     warehouse_id=warehouse.id, product=product.display_name, product_id=product.id,
@@ -303,7 +306,7 @@ class Reporting(models.AbstractModel):
                             outstanding=float(source['outstanding']), reserved=float(source['reserved']), pending=float(source['unmet']),
                             hold=bool(move.gt_allocation_hold_id), reason=move.gt_allocation_hold_id.attention or '',
                             priority_sequence=source['priority'],
-                            batches=', '.join(move.gt_allocation_hold_id.entitlement_ids.batch_id.mapped('name')),
+                            batches=', '.join(sorted(grant_batches[move.gt_allocation_hold_id.id])),
                             allocation_status=_('Managed') if move.gt_allocation_hold_id else _('Awaiting Allocation'),
                             normal_candidate=float(calculation['pool']) >= float(calculation['unmet']) and not any(h.attention for h in holds)))
             except AccessError:
@@ -324,10 +327,13 @@ class Reporting(models.AbstractModel):
         self._complete('stock.move', [('gt_allocation_hold_id', 'in', holds.ids)])
         self._complete('stock.move.line', [('move_id.gt_allocation_hold_id', 'in', holds.ids)])
         all_grants = self._complete('gt.allocation.entitlement', [('hold_id', 'in', holds.ids)])
+        by_hold = defaultdict(list)
+        for grant in all_grants.sorted('id'):
+            by_hold[grant.hold_id.id].append(grant)
         current = {}
         for hold in holds:
             available = max(0, hold._reserved()-hold._protected_remaining())
-            for grant in all_grants.filtered(lambda g: g.hold_id == hold).sorted('id'):
+            for grant in by_hold[hold.id]:
                 balance = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
                 current[grant.id] = min(balance, available)
                 available -= current[grant.id]
@@ -439,7 +445,7 @@ class Reporting(models.AbstractModel):
         historic_groups = defaultdict(lambda: dict(proposed=0, approved=0, applied=0, execution_approved=0))
         for row in history:
             group = historic_groups[(row['product_id'], row['uom_id'])]
-            group.update(product=row['product'], uom=row['uom'])
+            group.update(product=row['product'], uom=row['uom'], product_id=row['product_id'], uom_id=row['uom_id'])
             for key in ('proposed', 'approved', 'applied', 'execution_approved'):
                 group[key] += row[key]
         for group in historic_groups.values():
@@ -520,9 +526,13 @@ class Reporting(models.AbstractModel):
             group['pending_cases'] = sum(row['pending'] > 0 for row in members)
             group['coverage'] = ratio(sum(row['reserved'] for row in members), sum(row['outstanding'] for row in members)) if len({row['product_id'] for row in members}) == 1 else None
         scope_pairs = {(row['warehouse'], row['product']): row for row in data['live']}
+        normal_ids = next(queue['action']['domain'][0][2] for queue in data['queues'] if queue['key'] == 'normal')
         for row in data['pending']:
             scope = scope_pairs[(row['warehouse'], row['product'])]
-            row['normal_candidate'] &= not scope['blocking_exceptions']
+            row['normal_candidate'] = scope['id'] in normal_ids and not data['diagnostics']
+        for group in data['historical_groups']:
+            group['action'] = self._action('gt.allocation.batch', [row['id'] for row in data['history']
+                if row['product_id'] == group['product_id'] and row['uom_id'] == group['uom_id']])
         for row, exception in zip(data['exceptions'], exceptions):
             row.update(age_hours=(now-exception.detected_at).total_seconds()/3600,
                        expected=exception.expected_quantity, actual=exception.actual_quantity,
