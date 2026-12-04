@@ -423,7 +423,11 @@ class Reporting(models.AbstractModel):
         for key, label, records, advice in [
                 ('failed', _('Failed Execution Cases'), batches.filtered(lambda b: b.execution_status == 'blocked'), _('Review execution exceptions before retrying Apply.')),
                 ('reconcile', _('Pending Reconciliation'), batches.filtered(lambda b: b.execution_status == 'attention'), _('Open the existing manager reconciliation workflow.')),
-                ('closure', _('Closure Review Candidates'), batches.filtered(lambda b: b.state == 'applied' and not any(g.remaining_qty for g in b.entitlement_ids)), _('Reconcile and confirm closure; eligibility is checked again.'))]:
+                ('closure', _('Closure Eligible Allocations'), batches.filtered(lambda b: b.state == 'applied' and
+                    not any(g.remaining_qty for g in b.entitlement_ids) and not any(b.entitlement_ids.hold_id.mapped('attention')) and
+                    not b.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking') and
+                    all(row['status_code'] not in ('drift', 'review', 'pending') for row in reconciliation if row['batch_id'] == b.id)),
+                    _('Confirm closure through the existing manager action; eligibility is revalidated.'))]:
             queues.append(dict(key=key, label=label, count=len(records), advice=advice, oldest='', action=service._action('gt.allocation.batch', records.ids)))
         product_ids = {r['product_id'] for r in live}
         # No mixed-product quantity card, even when UoM display labels match.
