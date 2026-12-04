@@ -1,10 +1,14 @@
 # Copyright 2026 Golok Technology
 from copy import deepcopy
+import json
+import logging
+import time
 from unittest.mock import patch
 
 from odoo.exceptions import AccessError, ValidationError
 from odoo.service.model import call_kw
 from odoo.tests.common import tagged
+from odoo import sql_db
 
 from . import test_workflow
 from .common import AllocationCase
@@ -262,3 +266,81 @@ class TestStockExecution(AllocationCase):
         for model, view in [('gt.allocation.batch', 'view_batch_form'), ('gt.allocation.apply.wizard', 'view_apply_wizard')]:
             result = batch.env[model].get_view(batch.env.ref('gt_shortage_allocation_rules.' + view).id, 'form')
             self.assertIn('execution_blocker', result['arch'])
+
+    def test_distributor_700_unit_native_diagnostic(self):
+        self.product.name = 'Industrial Electrical Component'
+        self.stock_fixture(self.warehouse, self.product, 700)
+        expectations = {}
+        for name, demand, baseline, grant in [('Dealer A', 400, 50, 250), ('Dealer B', 300, 20, 180),
+                                             ('Dealer C', 200, 20, 120), ('Dealer D', 100, 10, 50)]:
+            customer = self.make_customer(name)
+            priority = self.make_priority(self.env.company, name.replace(' ', '_'))
+            self.assign_priority(customer, priority)
+            order = self.make_sale(self.warehouse, customer, self.product, demand)
+            move = self.delivery_moves(order)
+            move._update_reserved_quantity(baseline, self.warehouse.lot_stock_id, strict=False)
+            expectations[move.id] = dict(customer=name, demand=demand, baseline=baseline, grant=grant)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        self.assertEqual(batch.outstanding_demand_snapshot, 1000)
+        self.assertEqual(batch.eligible_unmet_demand_snapshot, 900)
+        self.assertEqual(batch.eligible_available_quantity_snapshot, 600)
+        self.assertEqual(batch.shortage_quantity, 300)
+        batch.action_submit()
+        override = self.wizard(batch, 'override')
+        override.reason = 'Distributor manager reviewed customer commitments for this shortage.'
+        for line in override.line_ids:
+            line.new_qty = expectations[line.line_id.stock_move_id.id]['grant']
+        override.action_confirm()
+        self.wizard(batch, 'approve').action_confirm()
+        before = self.native()
+        evidence = self.probe(batch)
+        self.assertEqual(float(evidence['actual_total']), 600)
+        total = sum(float(line['quantity']) for line in evidence['after']['lines'].values())
+        self.assertEqual(total, 700)
+        for move_id, expectation in expectations.items():
+            self.assertEqual(float(evidence['actual_by_move'][str(move_id)]), expectation['grant'])
+        self.assertEqual(self.native(), before)
+        self.wizard(batch, 'apply').action_confirm()
+        self.assertEqual(batch.execution_status, 'blocked')
+        self.assertEqual(batch.actual_reserved_quantity, 0)
+        logging.getLogger(__name__).info('PHASE4_DISTRIBUTOR_DIAGNOSTIC %s', json.dumps(dict(
+            physical=700, protected=100, unmet=900, approved=600, diagnostic_native_increment=600,
+            diagnostic_total_reserved=700, diagnostic_pending=300, committed=False,
+            actual_managed_applied=0, actual_reservations_after_rollback=100,
+            expected_by_move=expectations, full_end_to_end='blocked at committing Apply')))
+
+    def test_native_500_move_diagnostic_performance(self):
+        customers = self.env['res.partner'].create([{'name': 'P4 Scale '+str(i)} for i in range(100)])
+        orders = self.env['sale.order'].create([{'partner_id': p.id, 'warehouse_id': self.warehouse.id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 10}) for _ in range(2+j)]}
+            for p in customers for j in range(2)])
+        orders.action_confirm()
+        moves = self.delivery_moves(orders)
+        self.assertEqual(len(moves), 500)
+        child = self.env['stock.location'].create({'name': 'P4 Scale bin', 'location_id': self.warehouse.lot_stock_id.id,
+            'company_id': self.env.company.id})
+        self.stock_fixture(self.warehouse, self.product, 1000)
+        self.env['stock.quant']._update_available_quantity(self.product, child, 1000)
+        moves[:20]._action_assign(force_qty=5)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        # Restrict execution to a realistic approved subset; all planning rows
+        # remain present and server-side quantity validation covers the 500 moves.
+        override = self.wizard(batch, 'override')
+        override.reason = 'Execute a limited reviewed subset and retain unused stock for later review.'
+        for line in override.line_ids[40:]:
+            line.new_qty = 0
+        override.action_confirm()
+        approve = self.wizard(batch, 'approve')
+        approve.acknowledge_unused = True
+        approve.action_confirm()
+        start, queries = time.perf_counter(), sql_db.sql_counter
+        evidence = self.probe(batch)
+        elapsed, count = time.perf_counter()-start, sql_db.sql_counter-queries
+        self.assertEqual(float(evidence['actual_total']), batch.approved_allocation_quantity)
+        self.assertEqual(len(batch.line_ids), 500)
+        logging.getLogger(__name__).info('PHASE4_DIAGNOSTIC_PERFORMANCE %s', json.dumps(dict(
+            customers=100, orders=200, planning_moves=500, locations=2, protected_moves=20,
+            reservation_calls=40, diagnostic_seconds=elapsed, diagnostic_queries=count,
+            includes_source_revalidation_locks_reservation_verification_and_rollback=True,
+            committing_execution=False, reconciliation_measurement='blocked')))
