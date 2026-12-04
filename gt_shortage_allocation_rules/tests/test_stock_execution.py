@@ -162,6 +162,60 @@ class TestStockExecution(AllocationCase):
             self.probe(batch)
         self.assertEqual(native, self.native())
 
+    def test_native_full_move_in_shortage_pool(self):
+        self.stock_fixture(self.warehouse, self.product, 120)
+        for customer in (self.customer, self.other):
+            self.make_sale(self.warehouse, customer, self.product, 100)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        wizard = self.wizard(batch, 'override')
+        wizard.reason = 'Reserve the first full demand and retain the remaining grant for the second customer.'
+        for index, line in enumerate(wizard.line_ids):
+            line.new_qty = 100 if index == 0 else 20
+        wizard.action_confirm()
+        self.wizard(batch, 'approve').action_confirm()
+        evidence = self.probe(batch)
+        self.assertEqual(sorted(float(q) for q in evidence['actual_by_move'].values()), [20, 100])
+        self.assertEqual(float(evidence['actual_total']), 120)
+
+    def test_native_fractional_quantity(self):
+        self.env['decimal.precision'].search([('name', '=', 'Product Unit')]).digits = 2
+        self.stock_fixture(self.warehouse, self.product, .70)
+        for customer in (self.customer, self.other):
+            self.make_sale(self.warehouse, customer, self.product, 1)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        self.wizard(batch, 'approve').action_confirm()
+        evidence = self.probe(batch)
+        self.assertEqual(float(evidence['actual_total']), .70)
+        self.assertEqual(sorted(float(q) for q in evidence['actual_by_move'].values()), [.35, .35])
+
+    def test_native_converted_uom(self):
+        self.env['decimal.precision'].search([('name', '=', 'Product Unit')]).digits = 2
+        dozen = self.env.ref('uom.product_uom_dozen')
+        self.product.uom_ids |= dozen
+        order = self.env['sale.order'].create({'partner_id': self.customer.id, 'warehouse_id': self.warehouse.id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_id': dozen.id, 'product_uom_qty': 2})]})
+        order.action_confirm()
+        self.delivery_moves(order).write({'uom_id': dozen.id, 'product_uom_qty': 2})
+        self.stock_fixture(self.warehouse, self.product, 10.25)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        self.wizard(batch, 'approve').action_confirm()
+        evidence = self.probe(batch)
+        self.assertAlmostEqual(float(evidence['actual_total']), 10.20)
+        for move_id, move in evidence['after']['moves'].items():
+            self.assertEqual(float(move['demand']), 2)
+            self.assertAlmostEqual(float(move['quantity']), .85)
+
+    def test_apply_unauthorized_company_context(self):
+        batch = self.approved()
+        other_company = self.make_company('Denied execution company')
+        with self.assertRaises(AccessError):
+            batch.with_context(allowed_company_ids=[other_company.id]).action_apply()
+        with self.assertRaises(AccessError):
+            self.probe(batch.with_context(allowed_company_ids=[other_company.id]))
+
     def test_native_mixed_ownership_refused(self):
         self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 5, owner_id=self.other)
         batch = self.approved()
@@ -274,7 +328,7 @@ class TestStockExecution(AllocationCase):
         for name, demand, baseline, grant in [('Dealer A', 400, 50, 250), ('Dealer B', 300, 20, 180),
                                              ('Dealer C', 200, 20, 120), ('Dealer D', 100, 10, 50)]:
             customer = self.make_customer(name)
-            priority = self.make_priority(self.env.company, name.replace(' ', '_'))
+            priority = self.make_priority(self.env.company, name.upper().replace(' ', '_'))
             self.assign_priority(customer, priority)
             order = self.make_sale(self.warehouse, customer, self.product, demand)
             move = self.delivery_moves(order)
