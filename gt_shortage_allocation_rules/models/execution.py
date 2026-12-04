@@ -72,6 +72,14 @@ class Batch(models.Model):
         self.env.cr.execute('SELECT id FROM gt_allocation_batch WHERE id=%s FOR UPDATE', [self.id])
         self.env.invalidate_all()
 
+    def _lock_workflow(self):
+        result = super()._lock_workflow()
+        locations = self.env['stock.location'].sudo().search([('id', 'child_of', self.warehouse_id.lot_stock_id.id)])
+        self.env['gt.allocation.stock.fence']._keys([
+            (self.company_id.id, self.product_id.id, location.id) for location in locations])
+        self.env.invalidate_all()
+        return result
+
     def action_apply(self):
         self._authorize_workflow(manager=True)
         if self.state in ('applied', 'closed'):
