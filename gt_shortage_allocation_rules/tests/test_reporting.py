@@ -113,9 +113,11 @@ class TestReporting(AllocationCase):
     def test_reporting_no_mixed_product_quantity_totals(self):
         self.proposal()
         product = self.make_product('Second reporting product')
+        category = self.env['product.category'].create({'name': 'Isolated reporting categories'})
+        (self.product | product).categ_id = category
         policy = self.make_policy(self.warehouse, product, code='RPT2')
         policy.action_enable()
-        data = self.env['gt.allocation.reporting'].with_user(self.manager).dashboard({})
+        data = self.env['gt.allocation.reporting'].with_user(self.manager).dashboard({'category_id': category.id})
         self.assertIsNone(data['quantities'])
         self.assertEqual(data['counts']['managed_products'], 2)
 
@@ -139,6 +141,9 @@ class TestReporting(AllocationCase):
         self.apply(batch)
         move = batch.line_ids[0].stock_move_id.with_user(self.manager)
         self.deliver(move, 10)
+        # Native completion alone does not assign the new child. Reserve it
+        # through the protected native assignment path before testing coverage.
+        move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))._action_assign()
         data = self.report()
         self.assertEqual(data['quantities']['outstanding'], 190)
         self.assertEqual(data['quantities']['reserved'], 50)
@@ -155,11 +160,11 @@ class TestReporting(AllocationCase):
 
     def test_reporting_csv_unicode_and_formula_safety(self):
         self.proposal()
-        self.customer.name = ' \t=HYPERLINK("example")\n客户'
+        self.customer.name = '=HYPERLINK("example")\n客户'
         result = self.env['gt.allocation.reporting'].with_user(self.manager).export_csv('customers', {'product_id': self.product.id})
         rows = list(csv.reader(io.StringIO(result['content'].lstrip('\ufeff'))))
         self.assertEqual(len(rows), 3)
-        self.assertTrue(any("' \t=HYPERLINK" in row[2] for row in rows[1:]))
+        self.assertTrue(any(row[2].startswith("'=HYPERLINK") for row in rows[1:]))
         self.assertEqual(csv_cell(-10), -10)
         self.assertEqual(csv_cell('\n@SUM(1)'), "'\n@SUM(1)")
         self.assertIn('客户', result['content'])

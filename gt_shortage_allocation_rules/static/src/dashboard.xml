@@ -33,10 +33,10 @@
                 <div t-foreach="state.data.diagnostics" t-as="diagnostic" t-key="diagnostic.scope_id" class="alert alert-danger" role="alert"><strong>Requires Review: <t t-esc="diagnostic.product"/></strong> — <t t-esc="diagnostic.reason"/></div>
                 <h2>Live Metrics</h2>
                 <div class="gt_allocation_cards mb-4">
-                    <article class="gt_allocation_card"><span>Managed Products</span><strong t-esc="metric(state.data.counts.managed_products)"/></article>
-                    <article class="gt_allocation_card"><span>Shortage Cases</span><strong t-esc="metric(state.data.counts.shortage_cases)"/></article>
-                    <article class="gt_allocation_card"><span>Affected Customers</span><strong t-esc="metric(state.data.counts.customers)"/></article>
-                    <article class="gt_allocation_card"><span>Open Sales Orders</span><strong t-esc="metric(state.data.counts.orders)"/></article>
+                    <button class="gt_allocation_card" t-on-click="() => this.open(state.data.actions.products)"><span>Managed Products</span><strong t-esc="metric(state.data.counts.managed_products)"/></button>
+                    <button class="gt_allocation_card" t-on-click="() => this.open(state.data.actions.shortages)"><span>Shortage Cases</span><strong t-esc="metric(state.data.counts.shortage_cases)"/></button>
+                    <button class="gt_allocation_card" t-on-click="() => this.open(state.data.actions.customers)"><span>Affected Customers</span><strong t-esc="metric(state.data.counts.customers)"/></button>
+                    <button class="gt_allocation_card" t-on-click="() => this.open(state.data.actions.orders)"><span>Open Sales Orders</span><strong t-esc="metric(state.data.counts.orders)"/></button>
                 </div>
                 <div t-if="state.data.quantities" class="gt_allocation_cards mb-4">
                     <article class="gt_allocation_card"><span>Outstanding Managed Demand</span><strong><t t-esc="fmt(state.data.quantities.outstanding)"/> <small t-esc="state.data.quantities.uom"/></strong></article>
@@ -53,8 +53,12 @@
                     </button>
                 </div>
                 <section class="gt_allocation_charts mb-4" aria-label="Allocation charts">
-                    <AllocationChart title="'Allocation Workflow Distribution'" labels="workflowLabels" datasets="workflowDatasets"/>
-                    <AllocationChart t-if="state.data.quantities &amp;&amp; state.data.customers.length" title="'Customer Reservation Coverage — selected product'" labels="customerLabels" datasets="customerDatasets" horizontal="true"/>
+                    <AllocationChart title="chartTitles.workflow" labels="workflowLabels" datasets="workflowDatasets"/>
+                    <AllocationChart t-if="state.data.quantities &amp;&amp; state.data.customers.length" title="chartTitles.customers" labels="customerLabels" datasets="customerDatasets" horizontal="true"/>
+                    <AllocationChart t-if="state.data.live.length" title="chartTitles.shortage" labels="shortageLabels" datasets="shortageDatasets"/>
+                    <AllocationChart t-if="state.data.historical_groups.length === 1" title="chartTitles.historical" labels="historyLabels" datasets="historyDatasets"/>
+                    <AllocationChart t-if="state.data.priority_groups.length" title="chartTitles.priority" labels="priorityLabels" datasets="priorityDatasets"/>
+                    <AllocationChart t-if="state.data.trend.length" title="chartTitles.trend" labels="trendLabels" datasets="trendDatasets"/>
                 </section>
                 <details class="mb-3"><summary>Workflow chart data</summary><div class="d-flex gap-2 flex-wrap"><button t-foreach="state.data.workflow" t-as="entry" t-key="entry.state" class="btn btn-outline-secondary" t-on-click="() => this.open(entry.action)"><t t-esc="entry.label"/>: <t t-esc="entry.count"/></button></div></details>
                 <h2>Historical Activity — Separate Event Dates</h2>

@@ -341,6 +341,9 @@ class Reporting(models.AbstractModel):
         for group in historic_groups.values():
             group['accuracy'] = ratio(group['applied'], group['execution_approved'])
         workflow = Counter(batches.mapped('state'))
+        priority_groups = defaultdict(set)
+        for row in customers:
+            priority_groups[row['priority']].add(row['customer_id'])
         return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
             diagnostics=diagnostics, history=history, trend=trend, historical_groups=list(historic_groups.values()),
@@ -350,6 +353,12 @@ class Reporting(models.AbstractModel):
                 shortage_cases=sum(r['shortage'] > 0 for r in live) if not diagnostics else None,
                 customers=len({r['customer_id'] for r in customers}) if not diagnostics else None,
                 orders=len({order for r in customers for order in r['order_ids']}) if not diagnostics else None),
+            priority_groups=[dict(priority=key, customers=len(ids)) for key, ids in sorted(priority_groups.items())],
+            actions=dict(products=service._action('product.product', sorted(product_ids)),
+                shortages=service._action('gt.allocation.scope', [r['id'] for r in live if r['shortage'] > 0]),
+                customers=service._action('res.partner', list({r['customer_id'] for r in customers})),
+                orders=service._action('sale.order', list({order for r in customers for order in r['order_ids']})),
+                demand=service._action('stock.move', sorted(seen for r in live for seen in r['move_ids']))),
             quantities=quantity, exceptions=[dict(id=e.id, code=e.code, severity=e.severity, description=e.description,
                 company=e.company_id.display_name, warehouse=e.batch_id.warehouse_id.display_name,
                 product=e.batch_id.product_id.display_name, uom=e.batch_id.product_uom_id.display_name,

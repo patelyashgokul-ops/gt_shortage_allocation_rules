@@ -16,20 +16,20 @@
                 <div t-if="o.state == 'approved'" class="alert alert-warning"><strong>APPROVED — STOCK RESERVATION NOT YET EXECUTED</strong></div>
                 <div t-if="o.state in ('applied','closed')" class="alert alert-info">Applied quantities record verified historical execution. They do not certify current reservations after delivery, release or reconciliation.</div>
                 <table class="table table-sm"><tbody>
-                    <tr><th>Allocation Reference</th><td t-field="o.name"/><th>Workflow State</th><td t-field="o.state"/></tr>
-                    <tr><th>Company</th><td t-field="o.company_id"/><th>Warehouse</th><td t-field="o.warehouse_id"/></tr>
-                    <tr><th>Product</th><td t-field="o.product_id"/><th>Snapshot UoM</th><td t-field="o.product_uom_id"/></tr>
-                    <tr><th>Policy</th><td t-field="o.policy_id"/><th>Policy Revision</th><td t-field="o.policy_revision_snapshot"/></tr>
-                    <tr><th>Strategy</th><td t-field="o.strategy_snapshot"/><th>Calculation Time</th><td t-field="o.allocation_timestamp"/></tr>
-                    <tr><th>Requested By</th><td t-field="o.requested_by"/><th>Approval</th><td><span t-field="o.approved_by"/> <span t-field="o.approved_at"/></td></tr>
-                    <tr><th>Execution</th><td><span t-field="o.applied_by"/> <span t-field="o.applied_at"/></td><th>Execution Reference</th><td t-field="o.execution_reference"/></tr>
+                    <tr><th>Allocation Reference</th><td><span t-field="o.name"/></td><th>Workflow State</th><td><span t-field="o.state"/></td></tr>
+                    <tr><th>Company</th><td><span t-field="o.company_id"/></td><th>Warehouse</th><td><span t-field="o.warehouse_id"/></td></tr>
+                    <tr><th>Product</th><td><span t-field="o.product_id"/></td><th>Snapshot UoM</th><td><span t-field="o.product_uom_id"/></td></tr>
+                    <tr><th>Policy</th><td><span t-field="o.policy_id"/></td><th>Policy Revision</th><td><span t-field="o.policy_revision_snapshot"/></td></tr>
+                    <tr><th>Strategy</th><td><span t-field="o.strategy_snapshot"/></td><th>Calculation Time</th><td><span t-field="o.allocation_timestamp"/></td></tr>
+                    <tr><th>Requested By</th><td><span t-field="o.requested_by"/></td><th>Approval</th><td><span t-field="o.approved_by"/> <span t-field="o.approved_at"/></td></tr>
+                    <tr><th>Execution</th><td><span t-field="o.applied_by"/> <span t-field="o.applied_at"/></td><th>Execution Reference</th><td><span t-field="o.execution_reference"/></td></tr>
                 </tbody></table>
                 <h3>Original Stock and Demand Snapshot</h3>
                 <p>All quantities in <span t-field="o.product_uom_id"/> at the calculation timestamp.</p>
-                <table class="table table-sm"><thead style="display:table-header-group"><tr><th>Physical Stock</th><th>Protected Pool Reservations</th><th>Eligible Unreserved Stock</th><th>Outstanding Demand</th><th>Eligible Unmet Demand</th><th>Shortage</th></tr></thead><tbody><tr><td t-field="o.physical_stock_snapshot"/><td t-field="o.protected_reserved_quantity_snapshot"/><td t-field="o.eligible_available_quantity_snapshot"/><td t-field="o.outstanding_demand_snapshot"/><td t-field="o.eligible_unmet_demand_snapshot"/><td t-field="o.shortage_quantity"/></tr></tbody></table>
+                <table class="table table-sm"><thead style="display:table-header-group"><tr><th>Physical Stock</th><th>Protected Pool Reservations</th><th>Eligible Unreserved Stock</th><th>Outstanding Demand</th><th>Eligible Unmet Demand</th><th>Shortage</th></tr></thead><tbody><tr><td><span t-field="o.physical_stock_snapshot"/></td><td><span t-field="o.protected_reserved_quantity_snapshot"/></td><td><span t-field="o.eligible_available_quantity_snapshot"/></td><td><span t-field="o.outstanding_demand_snapshot"/></td><td><span t-field="o.eligible_unmet_demand_snapshot"/></td><td><span t-field="o.shortage_quantity"/></td></tr></tbody></table>
                 <h3>Allocation Decisions — Historical Snapshots</h3>
                 <table class="table table-sm" style="font-size:10px"><thead style="display:table-header-group"><tr><th>Customer / Sales Order</th><th>Priority</th><th>Quota %</th><th>Eligible Unmet Demand</th><th>Proposed</th><th>Approved</th><th>Historical Applied</th><th>Snapshot Remaining</th></tr></thead><tbody>
-                    <t t-foreach="o.line_ids" t-as="line"><tr style="page-break-inside:avoid"><td><span t-field="line.commercial_partner_id"/><br/><span t-field="line.sale_order_id"/></td><td t-field="line.customer_priority_snapshot"/><td t-field="line.quota_percentage_snapshot"/><td t-field="line.eligible_unmet_demand_snapshot"/><td t-field="line.proposed_qty"/><td t-field="line.approved_qty"/><td t-field="line.actual_reserved_qty"/><td t-field="line.remaining_qty"/></tr>
+                    <t t-foreach="o.line_ids" t-as="line"><tr style="page-break-inside:avoid"><td><span t-field="line.commercial_partner_id"/><br/><span t-field="line.sale_order_id"/></td><td><span t-field="line.customer_priority_snapshot"/></td><td><span t-field="line.quota_percentage_snapshot"/></td><td><span t-field="line.eligible_unmet_demand_snapshot"/></td><td><span t-field="line.proposed_qty"/></td><td><span t-field="line.approved_qty"/></td><td><span t-field="line.actual_reserved_qty"/></td><td><span t-field="line.remaining_qty"/></td></tr>
                     <tr t-if="line.override_reason" style="page-break-inside:avoid"><td colspan="8"><strong>Manager Override Reason: </strong><span t-field="line.override_reason"/></td></tr></t>
                 </tbody></table>
                 <div t-if="o.override_reason"><strong>Review Remarks: </strong><span t-field="o.override_reason"/></div>

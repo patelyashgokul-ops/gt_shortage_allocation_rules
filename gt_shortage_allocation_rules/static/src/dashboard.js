@@ -59,6 +59,9 @@ export class AllocationDashboard extends Component {
             { key: "customer_id", source: "customers", label: _t("Customer (customer analysis)") },
             { key: "priority_id", source: "priorities", label: _t("Customer Priority (customer analysis)") },
         ];
+        this.chartTitles = { workflow: _t("Allocation Workflow Distribution"), customers: _t("Customer Reservation Coverage — Selected Product"),
+            shortage: _t("Shortage Cases by Product"), historical: _t("Proposed vs Approved vs Applied — Selected Product"),
+            priority: _t("Affected Customers by Current Priority"), trend: _t("Allocation Activity by Event Date") };
         onWillStart(() => this.initialize());
         onWillDestroy(() => this.latest.invalidate());
     }
@@ -147,6 +150,23 @@ export class AllocationDashboard extends Component {
     }
     get workflowLabels() { return this.state.data.workflow.map(r => r.label); }
     get workflowDatasets() { return [{ label: _t("Batches"), data: this.state.data.workflow.map(r => r.count), backgroundColor: "#2864d7" }]; }
+    get shortageLabels() { return this.state.data.live.slice(0, 12).map(r => `${r.product} / ${r.warehouse}`); }
+    get shortageDatasets() { return [{ label: _t("Shortage Cases"), data: this.state.data.live.slice(0, 12).map(r => r.shortage > 0 ? 1 : 0), backgroundColor: "#df861f" }]; }
+    get historyLabels() { return this.state.data.historical_groups.map(r => `${r.product} (${r.uom})`); }
+    get historyDatasets() { return [
+        { label: _t("Proposed"), data: this.state.data.historical_groups.map(r => r.proposed), backgroundColor: "#8b96aa" },
+        { label: _t("Approved"), data: this.state.data.historical_groups.map(r => r.approved), backgroundColor: "#2864d7" },
+        { label: _t("Successfully Applied"), data: this.state.data.historical_groups.map(r => r.applied), backgroundColor: "#238345" },
+    ]; }
+    get priorityLabels() { return this.state.data.priority_groups.slice(0, 12).map(r => r.priority); }
+    get priorityDatasets() { return [{ label: _t("Commercial Customers"), data: this.state.data.priority_groups.slice(0, 12).map(r => r.customers), backgroundColor: "#2864d7" }]; }
+    get trendLabels() { return this.state.data.trend.map(r => r.date); }
+    get trendDatasets() { return [
+        { label: _t("Submitted"), data: this.state.data.trend.map(r => r.submitted || 0), backgroundColor: "#8b96aa" },
+        { label: _t("Approved"), data: this.state.data.trend.map(r => r.approved || 0), backgroundColor: "#2864d7" },
+        { label: _t("Applied"), data: this.state.data.trend.map(r => r.applied || 0), backgroundColor: "#238345" },
+        { label: _t("Stale"), data: this.state.data.trend.map(r => r.stale || 0), backgroundColor: "#df861f" },
+    ]; }
     get columns() {
         const common = [["company", _t("Company")], ["warehouse", _t("Warehouse")], ["product", _t("Product")], ["uom", _t("UoM")]];
         const fields = {
