@@ -388,10 +388,13 @@ class Workflow(models.Model):
         return self._notification('Reviewed quantities updated.')
 
     def _approval_digest(self):
+        # Json fields return a defensive deep copy. Read the potentially large
+        # snapshot once, rather than copying it for every allocation line.
+        move_uoms = {move['id']: move['uom'] for move in self.source_snapshot['moves']}
         return fingerprint(dict(batch=self.id, company=self.company_id.id, warehouse=self.warehouse_id.id, product=self.product_id.id,
             source=self.source_fingerprint, policy=[self.policy_id.id, self.policy_revision_snapshot], revision=self.review_revision,
             lines=[dict(id=l.id, move=l.stock_move_id.id, qty=l.approved_qty, uom=l.product_uom_id.id,
-                        move_uom=next(m['uom'] for m in self.source_snapshot['moves'] if m['id'] == l.stock_move_id.id), reason=l.override_reason or '') for l in self.line_ids.sorted('id')],
+                        move_uom=move_uoms[l.stock_move_id.id], reason=l.override_reason or '') for l in self.line_ids.sorted('id')],
             evidence=self.event_ids.filtered(lambda e: e.event_type == 'manual_override').ids))
 
     def _approve(self, revision, acknowledge_unused=False):
