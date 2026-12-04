@@ -191,6 +191,14 @@ class NativeReservationDiagnostic(models.AbstractModel):
                     approved_total=sum(float(v) for v in approved.values()))
 
     def _probe(self, batch):
+        from .stock_fence import capability
+        batch._verify_approval()
+        holds = batch.line_ids.stock_move_id.sudo().gt_allocation_hold_id
+        extras = {line.stock_move_id.sudo().gt_allocation_hold_id.id: line.approved_qty for line in batch.line_ids}
+        with capability('probe', holds=holds.ids, extra=extras, scopes=holds.scope_id):
+            return self._probe_native(batch)
+
+    def _probe_native(self, batch):
         """Diagnostic only. Native writes ALWAYS roll back, including on success.
 
         Existing-row locks are diagnostic stabilization, NOT a proven committing

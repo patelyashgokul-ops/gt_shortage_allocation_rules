@@ -46,3 +46,17 @@ access_reject_wizard,review reject_wizard,gt.allocation.reject.wizard,group_mana
 access_cancel_wizard,review cancel_wizard,gt.allocation.cancel.wizard,group_manager,crud,
 access_cancel_user,cancel own,gt.allocation.cancel.wizard,group_user,crud,
 access_apply_wizard,execution confirmation manager,gt.allocation.apply.wizard,group_manager,crud,
+restriction_scope,managed scope companies,gt.allocation.scope,,r,"[('company_id','in',company_ids)]"
+access_scope_user,scope read user,gt.allocation.scope,group_user,r,
+access_scope_manager,scope read manager,gt.allocation.scope,group_manager,r,
+access_scope_auditor,scope read auditor,gt.allocation.scope,group_auditor,r,
+restriction_hold,managed demand companies,gt.allocation.hold,,r,"[('company_id','in',company_ids)]"
+restriction_hold_native,managed demand native access,gt.allocation.hold,,r,"[('root_move_id','access','read')]"
+access_hold_user,hold read user,gt.allocation.hold,group_user,r,
+access_hold_manager,hold read manager,gt.allocation.hold,group_manager,r,
+access_hold_auditor,hold read auditor,gt.allocation.hold,group_auditor,r,
+restriction_entitlement,grant companies,gt.allocation.entitlement,,r,"[('company_id','in',company_ids)]"
+restriction_entitlement_batch,grant source access,gt.allocation.entitlement,,r,"[('batch_id','access','read')]"
+access_entitlement_user,grant read user,gt.allocation.entitlement,group_user,r,
+access_entitlement_manager,grant read manager,gt.allocation.entitlement,group_manager,r,
+access_entitlement_auditor,grant read auditor,gt.allocation.entitlement,group_auditor,r,
