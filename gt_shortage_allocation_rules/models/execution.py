@@ -109,7 +109,10 @@ class Batch(models.Model):
             if result['fingerprint'] != self.source_fingerprint:
                 self._mark_stale('Stock, demand or policy changed after approval. Create a new simulation.', 'EXECUTION_SOURCE_CHANGED')
                 return self._notification('Allocation is stale. No stock was reserved; create and approve a new simulation.', True)
-            self._validate_quantities(result)
+            # These exceptions describe a completely rolled-back attempt, not
+            # active stock rights. Keep them unresolved until a verified retry
+            # succeeds; source integrity and all native postconditions still run.
+            self._validate_quantities(result, execution_retry=True)
             if self._overlapping_approvals():
                 raise ValidationError('CONCURRENT_EXECUTION: an outstanding approved batch overlaps this stock scope.')
         except (SerializationFailure, DeadlockDetected, AccessError):

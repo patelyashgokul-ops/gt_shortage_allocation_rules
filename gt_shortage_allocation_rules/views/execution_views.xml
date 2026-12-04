@@ -25,8 +25,9 @@
   <record id="view_allocation_release_wizard" model="ir.ui.view">
     <field name="name">allocation.release.confirmation</field><field name="model">gt.allocation.release.wizard</field>
     <field name="arch" type="xml"><form string="Controlled Allocation Release"><group>
-      <field name="batch_id"/><field name="entitlement_id" required="1"/><field name="quantity" required="1"/>
-      <field name="retire_missing"/><field name="reason" required="1"/>
+      <field name="batch_id" invisible="hold_id"/><field name="hold_id" invisible="not hold_id"/>
+      <field name="entitlement_id" required="not hold_id" invisible="hold_id"/><field name="quantity" required="1"/>
+      <field name="retire_missing" invisible="hold_id"/><field name="reason" required="1"/>
     </group><footer><button name="action_confirm" type="object" string="Confirm Release" class="btn-primary"/><button string="Cancel" special="cancel"/></footer></form></field>
   </record>
   <record id="view_allocation_close_wizard" model="ir.ui.view">
@@ -52,5 +53,26 @@
       <field name="gt_allocation_pending" optional="hide"/>
       <field name="gt_allocation_reason" optional="hide"/>
     </xpath></field>
+  </record>
+  <record id="view_allocation_scope_list" model="ir.ui.view">
+    <field name="name">allocation.scope.list</field><field name="model">gt.allocation.scope</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="company_id"/><field name="warehouse_id"/><field name="product_id"/><field name="policy_id"/><field name="state"/></list></field>
+  </record>
+  <record id="view_allocation_scope_form" model="ir.ui.view">
+    <field name="name">allocation.scope.form</field><field name="model">gt.allocation.scope</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><header>
+      <button name="action_reconcile" type="object" string="Reconcile Managed Demand" groups="gt_shortage_allocation_rules.group_manager"/>
+      <button name="action_normal_release" type="object" string="Normal-stock Release" groups="gt_shortage_allocation_rules.group_manager" invisible="state != 'active'"/>
+    </header><sheet><group><field name="company_id"/><field name="warehouse_id"/><field name="product_id"/><field name="policy_id"/><field name="state"/><field name="location_ids" widget="many2many_tags"/></group>
+      <field name="hold_ids"><list create="false" edit="false" delete="false"><field name="root_move_id"/><field name="move_ids" widget="many2many_tags"/><field name="commercial_partner_id"/><field name="protected_qty"/><field name="protected_consumed"/><field name="protected_released"/><field name="protected_cancelled"/><field name="last_native_reserved"/><field name="attention"/>
+        <button name="action_release_protected" type="object" string="Release Protected Coverage" groups="gt_shortage_allocation_rules.group_manager"/>
+      </list></field><field name="batch_ids"/><group><field name="retirement_reason"/><field name="retired_by"/><field name="retired_at"/></group>
+    </sheet></form></field>
+  </record>
+  <record id="action_allocation_scope" model="ir.actions.act_window"><field name="name">Managed Delivery Scopes</field><field name="res_model">gt.allocation.scope</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_allocation_scope" name="Managed Delivery Scopes" parent="menu_allocation" action="action_allocation_scope"/>
+  <record id="view_line_operational_list" model="ir.ui.view">
+    <field name="name">allocation.line.operations.list</field><field name="model">gt.allocation.line</field><field name="inherit_id" ref="view_line_list"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='state']" position="before"><field name="proposed_qty"/><field name="reviewed_qty"/><field name="approved_qty"/><field name="actual_reserved_qty"/><field name="current_managed_reserved"/><field name="delivered_qty"/><field name="released_qty"/><field name="pending_demand"/></xpath></field>
   </record>
 </odoo>

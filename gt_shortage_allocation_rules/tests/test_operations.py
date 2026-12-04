@@ -6,6 +6,7 @@ from unittest.mock import patch
 import json
 import logging
 import time
+from contextlib import closing
 from . import test_stock_execution
 from .common import AllocationCase
 
@@ -70,6 +71,109 @@ class TestOperations(AllocationCase):
         self.assertEqual(batch.state, 'applied')
         self.assertEqual(batch.actual_reserved_quantity, 60)
         self.assertEqual(sum(batch.line_ids.stock_move_id.mapped('quantity')), 60)
+
+    def test_operations_activation_confirmation_scheduler_and_safe_configuration(self):
+        self.stock_fixture(self.warehouse, self.product, 200)
+        self.policy.with_user(self.manager).action_enable()
+        order = self.make_sale(self.warehouse, self.customer, self.product, 100)
+        move = self.delivery_moves(order)
+        self.assertTrue(move.gt_allocation_hold_id)
+        self.assertEqual(move.gt_allocation_hold_id.protected_qty, 0)
+        move.picking_id.action_assign()
+        self.assertEqual(move.quantity, 0)
+        # The installed scheduler calls _action_assign with sudo. Run its real
+        # task body without its separate-cursor/commit mode.
+        self.env['stock.rule']._run_scheduler_tasks(company_id=self.env.company.id)
+        self.assertEqual(move.quantity, 0)
+        self.warehouse.out_type_id.reservation_method = 'at_confirm'
+        other_product = self.make_product('Unmanaged scheduler product')
+        self.stock_fixture(self.warehouse, other_product, 20)
+        normal = self.make_sale(self.warehouse, self.other, other_product, 20)
+        (move | self.delivery_moves(normal))._action_assign()
+        self.assertEqual(move.quantity, 0)
+        self.assertEqual(self.delivery_moves(normal).quantity, 20)
+        self.assertTrue(move.gt_allocation_hold_id.attention)
+        self.warehouse.out_type_id.reservation_method = 'manual'
+        move.gt_allocation_hold_id.scope_id.with_user(self.manager).action_reconcile()
+        self.assertFalse(move.gt_allocation_hold_id.attention)
+
+    def test_operations_protected_only_manager_release(self):
+        self.stock_fixture(self.warehouse, self.product, 50)
+        move = self.delivery_moves(self.make_sale(self.warehouse, self.customer, self.product, 100))
+        move._update_reserved_quantity(30, move.location_id)
+        self.policy.with_user(self.manager).action_enable()
+        hold = move.gt_allocation_hold_id.with_user(self.manager)
+        with self.assertRaises(AccessError): hold.with_user(self.operator).action_release_protected()
+        action = hold.action_release_protected()
+        wizard = hold.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'quantity': 10, 'reason': 'Manager authorizes partial release of the original protected reservation.'})
+        wizard.action_confirm()
+        self.assertEqual(move.quantity, 20)
+        self.assertEqual(hold.protected_qty, 30)
+        self.assertEqual(hold.protected_released, 10)
+        move._action_assign()
+        self.assertEqual(move.quantity, 20)
+
+    def test_operations_failures_first_middle_last_and_postconditions(self):
+        for position in (1, 2, 3):
+            with self.subTest(position=position), closing(self.env.cr.savepoint()):
+                self.stock_fixture(self.warehouse, self.product, 90)
+                for customer in (self.customer, self.other, self.make_customer('Third fault customer')):
+                    self.make_sale(self.warehouse, customer, self.product, 100)
+                self.policy.action_enable()
+                batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+                batch.action_submit()
+                self.wizard(batch, 'approve').action_confirm()
+                before = self.native()
+                original, calls = type(batch.line_ids.stock_move_id)._update_reserved_quantity, []
+                def fail(record, *args, **kwargs):
+                    result = original(record, *args, **kwargs)
+                    calls.append(record.id)
+                    if len(calls) == position:
+                        raise ValidationError('Injected native reservation failure at line %s' % position)
+                    return result
+                with patch.object(type(batch.line_ids.stock_move_id), '_update_reserved_quantity', fail): self.apply(batch)
+                self.assertEqual(len(calls), position)
+                self.assertEqual(self.native(), before)
+                self.assertEqual(batch.state, 'approved')
+                self.assertFalse(batch.entitlement_ids)
+                self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'allocation_execution'))
+                with patch.object(type(batch.env['gt.allocation.native.diagnostic']), '_verify_postconditions', side_effect=ValidationError('Injected native postcondition failure')):
+                    self.apply(batch)
+                self.assertEqual(self.native(), before)
+                self.assertEqual(batch.state, 'approved')
+                self.apply(batch)
+                self.assertEqual(batch.actual_reserved_quantity, 90)
+
+    def test_operations_fractional_native_application(self):
+        self.product.uom_id = self.env.ref('uom.product_uom_kgm')
+        self.stock_fixture(self.warehouse, self.product, 3.75)
+        move = self.delivery_moves(self.make_sale(self.warehouse, self.customer, self.product, 10))
+        self.policy.action_enable()
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        self.wizard(batch, 'approve').action_confirm()
+        self.apply(batch)
+        self.assertEqual(batch.actual_reserved_quantity, 3.75)
+        self.assertEqual(sum(move.move_line_ids.mapped('quantity_product_uom')), 3.75)
+
+    def test_operations_converted_native_application(self):
+        dozen = self.env.ref('uom.product_uom_dozen')
+        self.product.uom_ids |= dozen
+        self.stock_fixture(self.warehouse, self.product, 12)
+        order = self.env['sale.order'].create({'partner_id': self.customer.id, 'warehouse_id': self.warehouse.id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_id': dozen.id, 'product_uom_qty': 2})]})
+        order.action_confirm()
+        move = self.delivery_moves(order)
+        move.write({'uom_id': dozen.id, 'product_uom_qty': 2})
+        self.policy.action_enable()
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        self.wizard(batch, 'approve').action_confirm()
+        self.apply(batch)
+        self.assertEqual(move.quantity, 1)
+        self.assertEqual(move.product_uom_qty, 2)
+        self.assertEqual(batch.actual_reserved_quantity, 12)
         self.assertEqual(sum(batch.entitlement_ids.mapped('applied_qty')), 60)
         self.assertEqual(batch.current_managed_reserved, 60)
         batch.action_apply()
@@ -516,6 +620,8 @@ class TestOperations(AllocationCase):
         child = self.env['stock.location'].create(dict(name='LIFO bin', location_id=self.warehouse.lot_stock_id.id, company_id=self.env.company.id))
         self.stock_fixture(self.warehouse, self.product, 40)
         self.env['stock.quant']._update_available_quantity(self.product, child, 40)
+        self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.warehouse.lot_stock_id.id)]).in_date = '2026-01-01 00:00:00'
+        self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', child.id)]).in_date = '2026-02-01 00:00:00'
         self.make_sale(self.warehouse, self.customer, self.product, 100)
         self.policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)

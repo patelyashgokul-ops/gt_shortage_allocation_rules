@@ -1,9 +1,8 @@
 # Copyright 2026 Golok Technology
-"""Fail-closed execution entry point and rollback-only native API diagnostic.
+"""Immutable execution confirmation and native before/after verification.
 
-The diagnostic is deliberately private and ALWAYS rolls back. It is not an
-execution implementation: native mutation fencing and entitlement lifecycle
-must be verified before a committing execution path may be introduced.
+The optional diagnostic is private and always rolls back. Operational execution
+uses the same independent snapshot verifier from models/execution.py.
 """
 from contextlib import closing
 from decimal import Decimal
@@ -15,57 +14,13 @@ from ..services.calculation import canonical, fingerprint
 from .planning import trusted_defaults
 
 
-EXECUTION_BLOCKER = (
-    'Stock execution is blocked: native mutation concurrency fencing, managed '
-    'reservation and delivery enforcement, and backorder entitlement attribution '
-    'have not been implemented and verified. No stock has been reserved. '
-    'Complete Phase 4 verification before applying this allocation.'
-)
-
-
 class Batch(models.Model):
     _inherit = 'gt.allocation.batch'
 
-    execution_status = fields.Selection(
-        [('unavailable', 'Execution unavailable'), ('blocked', 'Execution blocked')],
-        default='unavailable', required=True, readonly=True, copy=False)
     execution_blocker = fields.Text(compute='_execution_blocker')
-
-    def _execution_blocker(self):
-        for batch in self:
-            batch.execution_blocker = EXECUTION_BLOCKER
-
-    def action_apply(self):
-        self._authorize_workflow(manager=True)
-        self._require_state('approved')
-        wizard = self.env['gt.allocation.apply.wizard'].create({'batch_id': self.id})
-        return dict(type='ir.actions.act_window', res_model=wizard._name,
-                    res_id=wizard.id, view_mode='form', target='new')
 
     def action_execution_readiness(self):
         return self.action_apply()
-
-    def _request_execution(self, expected_revision, expected_fingerprint):
-        self._authorize_workflow(manager=True)
-        self._lock_workflow()
-        self._verify_approval()
-        if (expected_revision != self.approval_review_revision or
-                expected_fingerprint != self.approval_fingerprint):
-            raise ValidationError('Approval changed. Reopen the execution confirmation.')
-        check = self._revalidate()
-        if check['status'] != 'valid':
-            return self._notification(check['message'], True)
-        # No client context, system parameter, sudo, or user group enables stock
-        # mutation. This blocker must be removed only by a verified implementation.
-        if self.execution_status != 'blocked':
-            with self.env.cr.savepoint():
-                self._event('execution_requested', self.state,
-                            'Manager requested execution; availability revalidated. No reservation performed.')
-                self._workflow_write({'execution_status': 'blocked'})
-                self._exception('PHASE4_RELEASE_BLOCKED', EXECUTION_BLOCKER)
-                self._event('execution_blocked', self.state, EXECUTION_BLOCKER)
-        return self._notification(EXECUTION_BLOCKER, True)
-
 
 class ApplyWizard(models.TransientModel):
     _name = 'gt.allocation.apply.wizard'

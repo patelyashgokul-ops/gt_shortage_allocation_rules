@@ -265,7 +265,7 @@ class Workflow(models.Model):
         self._workflow_write({'freshness': 'valid', 'last_revalidation_success': fields.Datetime.now()})
         return {'status': 'valid', 'result': result, 'message': 'Valid at this check only. Physical stock remains unlocked.'}
 
-    def _validate_quantities(self, result, changes=None):
+    def _validate_quantities(self, result, changes=None, execution_retry=False):
         rows = {r['move']: r for r in result['rows']}
         changes = changes or {}
         if set(changes) - set(self.line_ids.ids) or len(rows) != len(self.line_ids):
@@ -289,7 +289,9 @@ class Workflow(models.Model):
             raise ValidationError('Total reviewed allocation exceeds the eligible unreserved stock pool.')
         if abs(proposed - Decimal(str(self.proposed_allocation_quantity))) > Decimal('0.00000001'):
             raise ValidationError('Original proposal total integrity failed.')
-        if self.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking'):
+        retryable = {'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED', 'NATIVE_RESERVATION_FAILED',
+                     'PROTECTED_RESERVATION_CHANGED', 'ENTITLEMENT_INCONSISTENCY', 'UNAUTHORIZED_RESERVATION'} if execution_retry else set()
+        if self.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking' and e.code not in retryable):
             raise ValidationError('Resolve the underlying blocking condition before continuing; changed sources require a replacement simulation.')
         return total
 

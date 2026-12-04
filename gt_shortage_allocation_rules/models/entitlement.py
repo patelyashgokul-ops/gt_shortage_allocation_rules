@@ -195,6 +195,13 @@ class Hold(models.Model):
     last_native_delivered = fields.Float(readonly=True)
     _root_unique = models.Constraint('UNIQUE(root_move_id)', 'A native move can be enrolled only once.')
 
+    def action_release_protected(self):
+        self.ensure_one()
+        self.check_access('read')
+        self.scope_id._manager()
+        wizard = self.env['gt.allocation.release.wizard'].create({'hold_id': self.id})
+        return dict(type='ir.actions.act_window', res_model=wizard._name, res_id=wizard.id, view_mode='form', target='new')
+
     @api.model
     def _access_domain(self, operation):
         domain = super()._access_domain(operation)
