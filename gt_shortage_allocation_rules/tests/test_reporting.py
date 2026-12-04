@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from odoo.tests.common import tagged
+from odoo import sql_db
 from odoo.exceptions import AccessError, ValidationError
 from .common import AllocationCase
 from .test_operations import TestOperations
@@ -195,3 +196,63 @@ class TestReporting(AllocationCase):
         self.assertNotIn(b'Reporting B', content)
         with self.assertRaises(ValidationError):
             reports._render_qweb_html('gt_shortage_allocation_rules.customer_statement', [], data={})
+
+    def test_reporting_mandatory_700_unit_scenario(self):
+        customers = self.env['res.partner'].create([{'name': 'Dealer '+letter} for letter in 'ABCD'])
+        self.stock_fixture(self.warehouse, self.product, 700)
+        orders = self.env['sale.order']
+        for partner, demand, reserved in zip(customers, [400, 300, 200, 100], [50, 20, 20, 10]):
+            order = self.make_sale(self.warehouse, partner, self.product, demand)
+            orders |= order
+            self.delivery_moves(order)._update_reserved_quantity(reserved, self.warehouse.lot_stock_id, strict=False)
+        self.policy.action_enable()
+        data = self.report()
+        self.assertEqual({key: data['quantities'][key] for key in ('outstanding', 'reserved', 'pending', 'available', 'shortage', 'coverage')},
+                         dict(outstanding=1000, reserved=100, pending=900, available=600, shortage=300, coverage=10))
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        wizard = self.wizard(batch, 'override')
+        amounts = dict(zip(customers.ids, [250, 180, 120, 50]))
+        for line in wizard.line_ids:
+            line.new_qty = amounts[line.line_id.commercial_partner_id.id]
+        wizard.reason = 'Reviewed four-dealer mandatory reporting allocation.'
+        wizard.action_confirm()
+        self.wizard(batch, 'approve').action_confirm()
+        self.apply(batch)
+        data = self.report()
+        self.assertEqual(data['quantities']['reserved'], 700)
+        self.assertEqual(data['quantities']['pending'], 300)
+        self.assertEqual(data['quantities']['coverage'], 70)
+        self.assertEqual(data['historical_groups'][0]['accuracy'], 100)
+        coverage = {row['customer_id']: row['coverage'] for row in data['customers']}
+        for customer, expected in zip(customers, [75, 200/300*100, 70, 60]):
+            self.assertAlmostEqual(coverage[customer.id], expected)
+        self.assertEqual(sum(row['reserved'] for row in data['reconciliation']), 600)
+        self.assertEqual(sum(row['protected'] for row in data['customers']), 100)
+        self.assertEqual(sum(self.delivery_moves(orders).mapped('quantity')), 700)
+
+    def test_reporting_500_move_performance(self):
+        customers = self.env['res.partner'].create([{'name': 'Reporting Scale %s' % i} for i in range(100)])
+        orders = self.env['sale.order'].create([{'partner_id': partner.id, 'warehouse_id': self.warehouse.id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 10}) for _ in range(2+j)]}
+            for partner in customers for j in range(2)])
+        orders.action_confirm()
+        moves = self.delivery_moves(orders)
+        self.assertEqual(len(moves), 500)
+        self.stock_fixture(self.warehouse, self.product, 2000)
+        moves[:20]._action_assign(force_qty=5)
+        self.policy.action_enable()
+        self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        metrics = dict(customers=100, orders=200, moves=500, protected_moves=20)
+        service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        for name, operation in [('dashboard_initial', lambda: service.dashboard({'product_id': self.product.id})),
+                                ('dashboard_refresh', lambda: service.dashboard({'product_id': self.product.id})),
+                                ('customer_filter', lambda: service.dashboard({'product_id': self.product.id, 'customer_id': customers[0].id})),
+                                ('csv', lambda: service.export_csv('customers', {'product_id': self.product.id}))]:
+            self.env.flush_all()
+            queries = sql_db.sql_counter
+            start = time.perf_counter()
+            operation()
+            metrics[name] = dict(seconds=time.perf_counter()-start, queries=sql_db.sql_counter-queries)
+        import logging
+        logging.getLogger(__name__).info('PHASE5_PERFORMANCE %s', json.dumps(metrics))
