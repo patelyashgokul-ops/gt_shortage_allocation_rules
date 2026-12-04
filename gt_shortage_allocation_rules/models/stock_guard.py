@@ -26,7 +26,8 @@ def stale_approvals(moves):
 class Move(models.Model):
     _inherit = 'stock.move'
 
-    gt_allocation_hold_id = fields.Many2one('gt.allocation.hold', readonly=True, copy=False, ondelete='restrict', check_company=True)
+    gt_allocation_hold_id = fields.Many2one('gt.allocation.hold', readonly=True, copy=False, ondelete='restrict', check_company=True,
+        groups='gt_shortage_allocation_rules.group_user,gt_shortage_allocation_rules.group_manager,gt_shortage_allocation_rules.group_auditor')
     gt_allocation_protected = fields.Float(compute='_gt_info', string='Protected reservation coverage')
     gt_allocation_authorized = fields.Float(compute='_gt_info', string='Authorized coverage')
     gt_allocation_pending = fields.Float(compute='_gt_info', string='Unallocated demand')
@@ -60,11 +61,22 @@ class Move(models.Model):
 
     @api.model_create_multi
     def create(self, values):
+        values = [dict(value) for value in values]
+        lineage = []
         for value in values:
             if any(name.startswith('gt_allocation_') for name in value) and not permitted({'done', 'enroll'}):
                 raise AccessError('Managed lineage cannot be supplied by an RPC client or import.')
+            lineage.append(value.pop('gt_allocation_hold_id', False))
         self.env['gt.allocation.stock.fence']._keys([(v.get('company_id') or self.env.company.id, v.get('product_id'), v.get('location_id')) for v in values])
         records = super().create(values)
+        for move, hold_id in zip(records, lineage):
+            if hold_id:
+                hold = self.env['gt.allocation.hold'].sudo().browse(hold_id)
+                if (not permitted({'done', 'enroll'}, hold_id) or move.company_id != hold.company_id or
+                        move.product_id != hold.product_id or move.sale_line_id != hold.sale_line_id):
+                    raise AccessError('Backorder lineage must retain its original company, product and sales demand.')
+                with capability('enroll', holds=[hold_id]):
+                    move.sudo().write({'gt_allocation_hold_id': hold_id})
         records._gt_enroll_new()
         return records
 
@@ -86,14 +98,14 @@ class Move(models.Model):
                 quantity = values['quantity']
                 if not isinstance(quantity, (int, float)) or not math.isfinite(quantity) or quantity < 0:
                     raise ValidationError('Enter a finite nonnegative native quantity.')
-                for move in self.filtered('gt_allocation_hold_id'):
-                    hold = move.gt_allocation_hold_id.sudo()
+                for move in self.filtered(lambda m: m.sudo().gt_allocation_hold_id):
+                    hold = move.sudo().gt_allocation_hold_id
                     base = move.uom_id._compute_quantity(quantity, move.product_id.uom_id, round=False)
                     other = hold._reserved()-sum(move.move_line_ids.mapped('quantity_product_uom'))
                     if move.product_id.uom_id.compare(base+other, hold._authorization()+extra_authorization(hold.id)) > 0:
                         raise ValidationError('UNAUTHORIZED_DELIVERY: additional applied allocation is required.')
         native_quantity = 'product_uom_qty' in values and not any(permitted({'done', 'cancel'}, h.id) for h in holds)
-        if native_quantity and any(m.state == 'done' for m in self if m.gt_allocation_hold_id):
+        if native_quantity and any(m.state == 'done' for m in self if m.sudo().gt_allocation_hold_id):
             raise ValidationError('Completed managed delivery evidence is immutable. Use a native return.')
         kind = 'prepare' if 'quantity' in values else ('demand' if native_quantity else 'mutation')
         with self.env.cr.savepoint(), capability(kind, holds=holds.ids, scopes=holds.scope_id):
@@ -121,7 +133,7 @@ class Move(models.Model):
     def _action_confirm(self, merge=True, merge_into=False, create_proc=True):
         fence_moves(self)
         self._gt_enroll_new()
-        managed = self.filtered('gt_allocation_hold_id')
+        managed = self.filtered(lambda m: m.sudo().gt_allocation_hold_id)
         other = self-managed
         result = self.env['stock.move']
         if managed:
@@ -199,7 +211,7 @@ class Move(models.Model):
         holds._assert_limit()
         holds._native_consistency()
         pending = {}
-        for move in self.filtered('gt_allocation_hold_id'):
+        for move in self.filtered(lambda m: m.sudo().gt_allocation_hold_id):
             if move.state in ('done', 'cancel'):
                 continue
             quantity = move.uom_id._compute_quantity(move._get_picked_quantity(), move.product_id.uom_id, round=False) if move.picked else 0
@@ -208,11 +220,11 @@ class Move(models.Model):
             pending[move.id] = quantity
         with self.env.cr.savepoint(), capability('done', holds=holds.ids, scopes=holds.scope_id):
             result = super()._action_done(cancel_backorder=cancel_backorder)
-            for move in result.filtered('gt_allocation_hold_id'):
+            for move in result.filtered(lambda m: m.sudo().gt_allocation_hold_id):
                 actual = sum(move.move_line_ids.mapped('quantity_product_uom'))
                 if move.id not in pending or move.product_id.uom_id.compare(actual, pending[move.id]):
                     raise ValidationError('Native delivery result differs from the validated authorized quantity.')
-                move.gt_allocation_hold_id.sudo()._consume(actual, move)
+                move.sudo().gt_allocation_hold_id._consume(actual, move)
             for hold in holds:
                 excess = max(0, hold._authorization()-hold._outstanding())
                 if excess:
@@ -254,7 +266,7 @@ class MoveLine(models.Model):
         fence_moves(self.move_id)
         holds = self._gt_holds()
         if holds:
-            if any(line.state == 'done' for line in self if line.move_id.gt_allocation_hold_id) and values.keys() & {
+            if any(line.state == 'done' for line in self if line.move_id.sudo().gt_allocation_hold_id) and values.keys() & {
                     'quantity', 'uom_id', 'product_id', 'location_id', 'location_dest_id', 'owner_id', 'lot_id', 'state', 'move_id'}:
                 raise ValidationError('Completed managed move-line evidence is immutable. Use a native return.')
             if values.keys() & {'move_id', 'product_id', 'company_id', 'state'} and not permitted({'done', 'enroll'}):

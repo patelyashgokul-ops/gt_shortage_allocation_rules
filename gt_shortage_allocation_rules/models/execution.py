@@ -4,6 +4,7 @@ import uuid
 
 from psycopg2.errors import SerializationFailure, DeadlockDetected
 from odoo import api, fields, models
+from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError
 
 from ..services.calculation import canonical, fingerprint
@@ -36,6 +37,13 @@ class Batch(models.Model):
     closed_at = fields.Datetime(readonly=True)
     final_reconciliation = fields.Json(readonly=True)
     _execution_unique = models.Constraint('UNIQUE(execution_reference)', 'Execution identity must be unique.')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if operation == 'read':
+            domain &= Domain('entitlement_ids', 'not any!', ~Domain('hold_id', 'access', 'read'))
+        return domain
 
     def _execution_blocker(self):
         for batch in self:

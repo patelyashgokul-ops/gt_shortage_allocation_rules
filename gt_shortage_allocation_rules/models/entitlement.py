@@ -2,6 +2,7 @@
 import math
 
 from odoo import api, fields, models
+from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError
 
 from .planning import trusted_defaults
@@ -120,6 +121,7 @@ class Hold(models.Model):
     _name = 'gt.allocation.hold'
     _description = 'Managed Sales Demand Lineage'
     _check_company_auto = True
+    _rec_name = 'root_move_id'
 
     scope_id = fields.Many2one('gt.allocation.scope', required=True, ondelete='restrict', check_company=True)
     company_id = fields.Many2one(related='scope_id.company_id', store=True)
@@ -137,6 +139,16 @@ class Hold(models.Model):
     last_native_reserved = fields.Float(readonly=True)
     last_native_delivered = fields.Float(readonly=True)
     _root_unique = models.Constraint('UNIQUE(root_move_id)', 'A native move can be enrolled only once.')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if operation == 'read':
+            domain &= Domain('move_ids', 'not any!', ~Domain('id', 'access', 'read'))
+            domain &= Domain('move_ids', 'not any!', Domain('picking_id', '!=', False) & ~Domain('picking_id', 'access', 'read'))
+            domain &= Domain('sale_line_id', 'access', 'read')
+            domain &= Domain('commercial_partner_id', 'access', 'read')
+        return domain
 
     @api.model
     def default_get(self, names):
@@ -206,6 +218,7 @@ class Hold(models.Model):
                 move.restrict_partner_id or move.picking_id.owner_id or move.is_scrap):
                 raise ValidationError('Managed demand identity or supported delivery route changed. Resolve it with an Allocation Manager.')
             self.env['gt.allocation.engine'].sudo()._routes(move.route_ids | move.sale_line_id.route_ids, scope.warehouse_id)
+            self.env['gt.allocation.engine'].sudo()._routes(self.product_id.route_ids | self.product_id.categ_id.total_route_ids, scope.warehouse_id)
             for line in move.move_line_ids:
                 if (line.product_id != self.product_id or line.company_id != self.company_id or
                     line.location_id not in scope.location_ids or line.location_dest_id != move.location_dest_id or
@@ -250,12 +263,12 @@ class Hold(models.Model):
         old = self._authorization()
         protected = min(quantity, self._protected_remaining())
         self._set({'protected_consumed': self.protected_consumed+protected})
-        quantity -= protected
+        quantity = max(0, quantity-protected)
         for grant in self.entitlement_ids.sorted('id'):
             used = min(quantity, grant.remaining_qty)
             if used:
                 grant._set({'consumed_qty': grant.consumed_qty+used})
-                quantity -= used
+                quantity = max(0, quantity-used)
         if self.product_id.uom_id.compare(quantity, 0):
             raise ValidationError('ENTITLEMENT_INCONSISTENCY: delivery cannot be attributed.')
         self.scope_id._audit('entitlement_consumption', 'Verified native delivery; protected coverage consumed first, then grants in execution order.',
@@ -270,12 +283,12 @@ class Hold(models.Model):
             amount = min(quantity, item.remaining_qty)
             if amount:
                 item._set({field: item[field]+amount})
-                quantity -= amount
+                quantity = max(0, quantity-amount)
         if not grant and quantity:
             amount = min(quantity, self._protected_remaining())
             target = 'protected_cancelled' if cancelled else 'protected_released'
             self._set({target: self[target]+amount})
-            quantity -= amount
+            quantity = max(0, quantity-amount)
         if self.product_id.uom_id.compare(quantity, 0):
             raise ValidationError('Release/cancellation exceeds remaining authorization.')
         self.scope_id._audit('entitlement_cancellation' if cancelled else 'reservation_release', reason,
