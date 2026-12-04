@@ -1,6 +1,7 @@
 # Copyright 2026 Golok Technology
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError
+from odoo.fields import Domain
 from .planning import STATES
 
 
@@ -32,6 +33,14 @@ class PerformanceReport(models.Model):
     policy_revision_snapshot = fields.Integer(readonly=True, aggregator=False)
     approval_hours = fields.Float(readonly=True, aggregator='avg')
     execution_hours = fields.Float(readonly=True, aggregator='avg')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if operation == 'read':
+            domain &= Domain('product_id', 'access', 'read') & Domain('warehouse_id', 'access', 'read')
+            domain &= Domain('batch_id', 'any!', Domain('policy_id', 'access', 'read'))
+        return domain
 
     @api.model_create_multi
     def create(self, values):

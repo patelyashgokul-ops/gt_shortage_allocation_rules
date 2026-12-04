@@ -141,6 +141,11 @@ class Reporting(models.AbstractModel):
             domain.append(('product_id.categ_id', 'child_of', values['category_id'].id))
         return domain
 
+    def _report_dimensions(self, batches):
+        for records in (batches.product_id, batches.product_uom_id, batches.warehouse_id, batches.policy_id):
+            if not records.has_access('read'):
+                raise AccessError(_('Full read access to the selected reporting dimensions is required.'))
+
     def _history(self, values):
         domain = self._domain(values)
         if values.get('state'):
@@ -157,6 +162,7 @@ class Reporting(models.AbstractModel):
         for field in ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at', 'rejected_at', 'cancelled_at', 'closed_at'):
             dated += ['&', (field, '>=', start), (field, '<', end)]
         batches = self._complete('gt.allocation.batch', domain + dated)
+        self._report_dimensions(batches)
         line_domain = [('batch_id', 'in', batches.ids)]
         if values['customer_id']:
             line_domain.append(('commercial_partner_id', '=', values['customer_id'].id))
@@ -294,6 +300,7 @@ class Reporting(models.AbstractModel):
         return summaries, customers, pending, diagnostics
 
     def _reconciliation(self, batches, values):
+        self._report_dimensions(batches)
         grants = self._complete('gt.allocation.entitlement', [('batch_id', 'in', batches.ids)])
         holds = grants.hold_id
         holds.check_access('read')
