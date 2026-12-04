@@ -220,6 +220,7 @@ class Reporting(models.AbstractModel):
                     customers=len(calculation['customers']), orders=len({r['order'] for r in calculation['rows']}),
                     earliest=min((r['scheduled'] for r in calculation['rows'] if r['scheduled']), default=''),
                     protected=sum(protected.values()), move_ids=sorted(move_ids))
+                row['requires_review'] = any(hold.attention for hold in holds)
                 summaries.append(row)
                 by_customer = {c['partner']: c for c in calculation['customers']}
                 for partner_id, customer in by_customer.items():
@@ -317,14 +318,30 @@ class Reporting(models.AbstractModel):
         queues = []
         for state, label, advice in queue_definitions:
             records = batches.filtered(lambda b: b.state == state)
-            oldest = min(records.mapped('allocation_timestamp'), default=False)
+            oldest = min((value for value in records.mapped({'submitted': 'submitted_at', 'approved': 'approved_at', 'stale': 'stale_at'}[state]) if value), default=False)
             queues.append(dict(key=state, label=label, count=len(records), advice=advice,
-                oldest=str(oldest or ''), action=service._action('gt.allocation.batch', records.ids)))
+                oldest=str(oldest or ''), age_hours=(fields.Datetime.now()-oldest).total_seconds()/3600 if oldest else None,
+                responsible=', '.join(records.requested_by.mapped('display_name')[:5]),
+                action=service._action('gt.allocation.batch', records.ids)))
         unresolved = exceptions.filtered(lambda e: not e.resolved and e.severity == 'blocking')
         queues.append(dict(key='blocking', label=_('Blocking Exceptions'), count=len(unresolved),
             advice=_('Resolve the underlying condition through its controlled workflow.'), oldest='',
             action=service._action('gt.allocation.exception', unresolved.ids)))
         reconciliation = service._reconciliation(batches, values)
+        drift_ids = list({row['batch_id'] for row in reconciliation if row['status'] == _('Reservation Drift')})
+        queues.append(dict(key='drift', label=_('Reservation Drift Cases'), count=len(drift_ids),
+            advice=_('Review native reservations and existing entitlement reconciliation.'), oldest='',
+            action=service._action('gt.allocation.batch', drift_ids)))
+        active_pools = {(batch.warehouse_id.id, batch.product_id.id) for batch in batches if batch.state in ('simulated', 'submitted', 'approved')}
+        for key, label, records, advice in [
+                ('new', _('Managed Demand Requiring Allocation Review'),
+                    [row for row in live if row['shortage'] > 0 and (row['warehouse_id'], row['product_id']) not in active_pools],
+                    _('Analyze the full scope and generate a new simulation.')),
+                ('normal', _('Normal-stock Release Review Candidates'),
+                    [row for row in live if row['pending'] > 0 and row['available'] >= row['pending'] and not row['requires_review'] and (row['warehouse_id'], row['product_id']) not in active_pools],
+                    _('Open the managed scope and review the separate normal-stock confirmation.'))]:
+            queues.append(dict(key=key, label=label, count=len(records) if not diagnostics else None, advice=advice,
+                oldest='', action=service._action('gt.allocation.scope', [row['id'] for row in records])))
         for key, label, records, advice in [
                 ('failed', _('Failed Execution Cases'), batches.filtered(lambda b: b.execution_status == 'blocked'), _('Review execution exceptions before retrying Apply.')),
                 ('reconcile', _('Pending Reconciliation'), batches.filtered(lambda b: b.execution_status == 'attention'), _('Open the existing manager reconciliation workflow.')),
