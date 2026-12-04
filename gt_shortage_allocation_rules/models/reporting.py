@@ -479,26 +479,27 @@ class Reporting(models.AbstractModel):
     def _details(self, data, values, batches, exceptions):
         """Presentation metadata only; never run a correction from a read."""
         now = fields.Datetime.now()
+        manager = self.env.user.has_group(PREFIX+'group_manager')
         for queue in data['queues']:
             ids = queue['action']['domain'][0][2]
             model = queue['action']['res_model']
             records = self.env[model].browse(ids)
             if model == 'gt.allocation.batch':
                 dates = records.mapped('write_date')
-                owners = records.company_id.allocation_reviewer_id if queue['key'] != 'stale' else records.requested_by
+                owners = (records.company_id.allocation_reviewer_id if manager else self.env['res.users']) if queue['key'] != 'stale' else records.requested_by
                 warehouses, products = records.warehouse_id, records.product_id
             elif model == 'gt.allocation.exception':
-                dates, owners = records.mapped('detected_at'), records.company_id.allocation_reviewer_id
+                dates, owners = records.mapped('detected_at'), records.company_id.allocation_reviewer_id if manager else self.env['res.users']
                 warehouses, products = records.batch_id.warehouse_id, records.batch_id.product_id
             else:
-                dates, owners = records.mapped('create_date'), records.company_id.allocation_reviewer_id
+                dates, owners = records.mapped('create_date'), records.company_id.allocation_reviewer_id if manager else self.env['res.users']
                 warehouses, products = records.warehouse_id, records.product_id
             oldest = min((date for date in dates if date), default=None)
             queue.setdefault('oldest', '')
             if not queue['oldest'] and oldest:
                 queue['oldest'] = fields.Datetime.to_string(oldest)
             queue['age_hours'] = (now-fields.Datetime.to_datetime(queue['oldest'])).total_seconds()/3600 if queue['oldest'] else None
-            queue['responsible'] = ', '.join(owners.mapped('display_name')) or _('Unassigned — configure the company allocation reviewer')
+            queue['responsible'] = ', '.join(owners.mapped('display_name')) or (_('Unassigned — configure the company allocation reviewer') if manager else _('Allocation Manager — assignment visible to managers'))
             queue['scope'] = ', '.join(warehouses.mapped('display_name')[:3]+products.mapped('display_name')[:3])
         by_scope = {row['id']: row for row in data['live']}
         for row in data['live']:
@@ -518,7 +519,7 @@ class Reporting(models.AbstractModel):
             row.update(age_hours=(now-exception.detected_at).total_seconds()/3600,
                        expected=exception.expected_quantity, actual=exception.actual_quantity,
                        native_move=exception.stock_move_id.display_name or '',
-                       responsible=exception.company_id.allocation_reviewer_id.display_name or _('Unassigned'))
+                       responsible=(exception.company_id.allocation_reviewer_id.display_name or _('Unassigned')) if manager else _('Allocation Manager'))
         data['historical_counts']['simulated_batches'] = sum(bool(row['proposed']) for row in data['history'])
         data['workflow_counts'] = {row['state']: row['count'] for row in data['workflow']}
         data['historical_actions'] = {key: self._action('gt.allocation.batch', [row['id'] for row in data['history'] if condition(row)])
@@ -531,8 +532,9 @@ class Reporting(models.AbstractModel):
                 'simulated_batches': lambda r: bool(r['proposed']),
             }.items()}
         data['released_groups'] = self._release_activity(values)
-        # A scope event is emitted exactly once by retirement, whereas its batch
-        # event can repeat the same release. Do not sum both event streams.
+        # Scope._audit stores its event on the earliest batch when one exists.
+        # Its explicit scope_id payload distinguishes it from duplicate batch
+        # confirmation evidence. Do not sum both event streams.
         return data
 
     def _release_activity(self, values):
@@ -544,13 +546,15 @@ class Reporting(models.AbstractModel):
         scopes = self._complete('gt.allocation.scope', self._domain(values))
         if values.get('strategy'):
             scopes = scopes.filtered(lambda s: s.policy_id.strategy == values['strategy'])
-        events = self._complete('gt.allocation.event', [('scope_id', 'in', scopes.ids), ('batch_id', '=', False),
+        events = self._complete('gt.allocation.event', [('scope_id', 'in', scopes.ids),
             ('event_type', '=', 'reservation_release'), ('event_timestamp', '>=', start), ('event_timestamp', '<', end)])
         groups = {}
         for event in events:
             scope = event.scope_id
             scope.product_id.check_access('read')
             old, new = event.old_values or {}, event.new_values or {}
+            if event.batch_id and new.get('scope_id') != scope.id:
+                continue
             quantity = new.get('actual_native_release')
             if quantity is None and 'authorization' in old and 'authorization' in new:
                 quantity = max(0, old['authorization']-new['authorization'])
