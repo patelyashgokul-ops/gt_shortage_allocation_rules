@@ -127,6 +127,11 @@ class TestReporting(AllocationCase):
         self.assertEqual(len(data['customers']), 1)
         self.assertEqual(data['customers'][0]['outstanding'], 100)
         self.assertEqual(len(data['pending']), 1)
+        state_filtered = self.report(state='closed')
+        self.assertEqual(state_filtered['quantities']['outstanding'], 200)
+        self.assertEqual(next(queue['count'] for queue in state_filtered['queues'] if queue['key'] == 'new'), 0)
+        found = self.env['gt.allocation.reporting'].with_user(self.manager).search_customers('Reporting')
+        self.assertIn(self.customer.id, [row['id'] for row in found])
 
     def test_reporting_commercial_contacts(self):
         child = self.make_customer('Child contact', parent_id=self.customer.id)

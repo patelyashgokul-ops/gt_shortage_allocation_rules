@@ -346,6 +346,7 @@ class Reporting(models.AbstractModel):
         history, trend = service._history(values)
         domain = service._domain(values)
         batches = service._complete('gt.allocation.batch', domain)
+        all_batches = batches
         if values.get('strategy'):
             batches = batches.filtered(lambda b: b.strategy_snapshot == values['strategy'])
         if values.get('state'):
@@ -375,7 +376,7 @@ class Reporting(models.AbstractModel):
         queues.append(dict(key='drift', label=_('Reservation Drift Cases'), count=len(drift_ids),
             advice=_('Review native reservations and existing entitlement reconciliation.'), oldest='',
             action=service._action('gt.allocation.batch', drift_ids)))
-        active_pools = {(batch.warehouse_id.id, batch.product_id.id) for batch in batches if batch.state in ('simulated', 'submitted', 'approved')}
+        active_pools = {(batch.warehouse_id.id, batch.product_id.id) for batch in all_batches if batch.state in ('simulated', 'submitted', 'approved')}
         for key, label, records, advice in [
                 ('new', _('Managed Demand Requiring Allocation Review'),
                     [row for row in live if row['shortage'] > 0 and (row['warehouse_id'], row['product_id']) not in active_pools],
