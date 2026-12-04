@@ -386,6 +386,7 @@ class TestWorkflow(AllocationCase):
         message = batch.message_post(body='Private allocation review', partner_ids=[customer.id, foreign.partner_id.id], notify_skip_followers=True)
         self.assertFalse(message.notification_ids)
         self.assertFalse(message.sudo().mail_ids)
+        self.assertFalse(message.partner_ids)
 
     def test_company_and_source_access_isolation(self):
         batch = self.proposal()
@@ -403,9 +404,15 @@ class TestWorkflow(AllocationCase):
 
     def test_native_stock_nonmutation_all_workflows(self):
         batch = self.proposal()
+        batch.line_ids[0].stock_move_id._action_assign(force_qty=5)
+        unrelated = self.env['stock.move'].create({'product_id': self.product.id, 'product_uom_qty': 5, 'uom_id': self.product.uom_id.id,
+            'location_id': self.warehouse.lot_stock_id.id, 'location_dest_id': self.env.ref('stock.stock_location_customers').id})
+        unrelated._action_confirm(); unrelated._action_assign()
+        batch = batch._save_simulation(batch.company_id, batch.warehouse_id, batch.product_id)
+        self.assertEqual(batch.protected_reserved_quantity_snapshot, 10)
         before = self.native()
         batch.action_submit(); self.assertEqual(before, self.native())
-        self.override(batch, [40, 20]); self.assertEqual(before, self.native())
+        self.override(batch, [30, 20]); self.assertEqual(before, self.native())
         self.wizard(batch, 'approve').action_confirm(); self.assertEqual(before, self.native())
         batch.action_check_freshness(); self.assertEqual(before, self.native())
         cancel = self.wizard(batch, 'cancel'); cancel.reason = 'Terminate planning without touching native inventory.'
@@ -415,6 +422,12 @@ class TestWorkflow(AllocationCase):
         reject = self.wizard(replacement, 'reject'); reject.reason = 'Reject planning without changing customer demand.'
         reject.action_confirm(); self.assertEqual(before, self.native())
         self.assertFalse(any(batch.line_ids.mapped('actual_reserved_qty')))
+        current = replacement.env[replacement._name].browse(replacement.action_new_simulation()['res_id'])
+        current.line_ids[0].stock_move_id.product_uom_qty += 10
+        changed_native = self.native()
+        current.action_check_freshness()
+        self.assertEqual(current.state, 'stale')
+        self.assertEqual(changed_native, self.native())
 
     def test_override_terminal_state_matrix(self):
         batch = self.proposal()

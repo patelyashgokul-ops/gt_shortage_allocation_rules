@@ -27,10 +27,11 @@
 <group string="Current Review and Frozen Approval"><field name="reviewed_allocation_quantity"/><field name="reviewed_remaining"/><field name="reviewed_coverage"/><field name="unused_capacity"/><field name="approved_allocation_quantity"/><field name="approved_coverage"/><field name="actual_reserved_quantity" string="Future Verified Reservation (Phase 4)"/><field name="overridden_line_count"/><field name="overridden_customer_count"/><field name="override_reason"/></group></group>
 <field name="line_ids"><list create="false" edit="false" delete="false"><field name="commercial_partner_id"/><field name="sale_order_id"/><field name="picking_id"/><field name="stock_move_id"/><field name="customer_priority_snapshot"/><field name="quota_percentage_snapshot"/><field name="outstanding_demand_snapshot"/><field name="existing_reservation_snapshot"/><field name="eligible_unmet_demand_snapshot"/><field name="proposed_qty"/><field name="reviewed_qty"/><field name="approved_qty"/><field name="product_uom_id"/><field name="allocation_reason"/><field name="override_reason"/></list></field></page>
 <page string="Customer Summary"><field name="customer_ids"><list create="false" edit="false" delete="false"><field name="customer_id"/><field name="priority"/><field name="quota"/><field name="order_count"/><field name="outstanding"/><field name="protected"/><field name="unmet"/><field name="proposed"/><field name="reviewed"/><field name="approved"/><field name="difference"/><field name="remaining"/><field name="overridden"/><field name="reason"/><button name="action_orders" type="object" string="Sales Orders"/></list></field></page>
-<page string="Exceptions"><field name="exception_count"/><field name="exception_ids"><list create="false" edit="false" delete="false"><field name="code"/><field name="severity" widget="badge"/><field name="description"/><field name="detected_at"/><field name="corrective_action"/><field name="resolved"/><field name="resolution_notes"/></list></field></page>
+<page string="Exceptions"><field name="excluded_demand_count"/><field name="exception_count"/><field name="exception_ids"><list create="false" edit="false" delete="false"><field name="code"/><field name="severity" widget="badge"/><field name="description"/><field name="detected_at"/><field name="corrective_action"/><field name="resolved"/><field name="resolution_notes"/></list></field></page>
 <page string="Audit History"><field name="event_ids"><list create="false" edit="false" delete="false"><field name="event_type"/><field name="actor_id"/><field name="event_timestamp"/><field name="previous_state"/><field name="new_state"/><field name="review_revision"/><field name="reason"/><field name="old_values"/><field name="new_values"/></list></field></page>
 <page string="Source Evidence"><field name="source_fingerprint"/><field name="approval_fingerprint"/><field name="approval_review_revision"/><field name="location_scope_snapshot"/><field name="diagnostics_snapshot"/><field name="metrics_snapshot"/><field name="source_snapshot"/></page>
-<page string="Related Sales Orders"><field name="source_order_ids"/></page><page string="Related Deliveries"><field name="source_move_ids"/></page>
+<page string="Live Operational Records"><div class="alert alert-info">These source records show current operational values. Original calculation values are preserved in the snapshot tabs. Opening these links requires native sales and stock permissions.</div><field name="source_quant_ids"/><field name="source_move_ids"/></page>
+<page string="Related Sales Orders"><field name="source_order_ids"/></page><page string="Related Deliveries"><field name="source_picking_ids"/></page>
 <page string="Replacement History"><field name="previous_batch_id"/><field name="replacement_batch_ids"/></page>
 <page string="Termination Evidence"><group><field name="stale_at"/><field name="stale_by"/><field name="rejected_by"/><field name="rejected_at"/><field name="rejection_reason"/><field name="cancelled_by"/><field name="cancelled_at"/><field name="cancelled_from"/><field name="cancellation_reason"/></group></page>
 </notebook></sheet><chatter/></form>
@@ -196,6 +197,16 @@
         <group string="Shortage Allocation" groups="gt_shortage_allocation_rules.group_manager">
           <field name="allocation_reviewer_id"/>
         </group>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_line_review" model="ir.ui.view">
+    <field name="name">view_line_review</field>
+    <field name="model">gt.allocation.line</field>
+    <field name="inherit_id" ref="view_line_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='proposed_qty']" position="after">
+        <field name="reviewed_qty"/>
       </xpath>
     </field>
   </record>

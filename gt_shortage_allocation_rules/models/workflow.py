@@ -66,6 +66,7 @@ class Workflow(models.Model):
     approved_coverage = fields.Float(compute='_review_summary')
     customer_summary = fields.Json(compute='_review_summary')
     customer_ids = fields.One2many('gt.allocation.customer', 'batch_id', readonly=True)
+    excluded_demand_count = fields.Integer(compute='_review_summary')
 
     @api.depends('line_ids.reviewed_qty', 'line_ids.approved_qty', 'exception_ids')
     def _review_summary(self):
@@ -79,6 +80,7 @@ class Workflow(models.Model):
             batch.overridden_line_count = len(changed)
             batch.overridden_customer_count = len(changed.commercial_partner_id)
             batch.exception_count = len(batch.exception_ids.filtered(lambda e: not e.resolved))
+            batch.excluded_demand_count = len((batch.diagnostics_snapshot or {}).get('demand', []))
             for field, qty in [('proposed_coverage', batch.proposed_allocation_quantity), ('reviewed_coverage', batch.reviewed_allocation_quantity), ('approved_coverage', batch.approved_allocation_quantity)]:
                 batch[field] = 100 * (sum(lines.mapped('existing_reservation_snapshot')) + qty) / batch.outstanding_demand_snapshot if batch.outstanding_demand_snapshot else 0
             customers = []
@@ -131,6 +133,19 @@ class Workflow(models.Model):
         self.with_context(mail_post_autofollow=False, mail_create_nosubscribe=True, mail_notify_force_send=False).message_post(
             body=message, subtype_xmlid='mail.mt_note', partner_ids=partners.ids,
             notify_skip_followers=True)
+
+    def message_post(self, *, body='', partner_ids=None, **kwargs):
+        self.ensure_one()
+        self.check_access('write')
+        if any(kwargs.get(key) for key in ('outgoing_email_to', 'outgoing_email_cc', 'email_to', 'email_cc')):
+            raise AccessError('Allocation chatter is limited to authorized internal recipients.')
+        def allowed(partners):
+            users = self.env['res.users'].sudo().search([('partner_id', 'in', partners or []), ('active', '=', True), ('share', '=', False)])
+            return [u.partner_id.id for u in users if self._eligible_recipient(u)]
+        partner_ids = allowed(partner_ids)
+        if 'partner_cc_ids' in kwargs:
+            kwargs['partner_cc_ids'] = allowed(kwargs['partner_cc_ids'])
+        return super().message_post(body=body, partner_ids=partner_ids, **kwargs)
 
     def _notify_get_recipients(self, message, **kwargs):
         recipients = super()._notify_get_recipients(message, **kwargs)
@@ -186,8 +201,11 @@ class Workflow(models.Model):
             self._exception('ACCESS_RESTRICTED', 'Required source access is incomplete. Restore access and check again.')
             return {'status': 'insufficient_access', 'message': 'Full source read access is required.'}
         except ValidationError as exc:
-            self._mark_stale(str(exc), 'INVALID_CONFIGURATION')
-            return {'status': 'invalid_configuration', 'message': str(exc)}
+            message = str(exc)
+            unsupported = any(word in message.lower() for word in ('unsupported', 'untracked', 'full-packaging'))
+            code = 'UNSUPPORTED_CONDITION' if unsupported else 'INVALID_CONFIGURATION'
+            self._mark_stale(message, code)
+            return {'status': 'unsupported_condition' if unsupported else 'invalid_configuration', 'code': code, 'message': message}
         except (SerializationFailure, DeadlockDetected):
             raise
         except Exception:
@@ -198,8 +216,12 @@ class Workflow(models.Model):
         if result['fingerprint'] != self.source_fingerprint:
             changed = [k for k in result['source'] if result['source'][k] != (self.source_snapshot or {}).get(k)]
             message = 'Material source inputs changed (%s). Create a new simulation.' % ', '.join(changed)
-            self._mark_stale(message)
-            return {'status': 'material_change', 'message': message}
+            codes = {'quants': 'STOCK_CHANGED', 'reservation_lines': 'STOCK_CHANGED', 'moves': 'DEMAND_CHANGED',
+                'priorities': 'CUSTOMER_PRIORITY_CHANGED', 'quotas': 'CUSTOMER_QUOTA_CHANGED', 'policy': 'POLICY_REVISION_CHANGED',
+                'product_configuration': 'PRODUCT_CONFIGURATION_CHANGED', 'operation': 'INVALID_WAREHOUSE_CONFIGURATION', 'locations': 'STOCK_SCOPE_CHANGED'}
+            code = next((codes[k] for k in changed if k in codes), 'SOURCE_CHANGED')
+            self._mark_stale(message, code)
+            return {'status': 'material_change', 'code': code, 'changed_inputs': changed, 'message': message}
         if fingerprint(self.source_snapshot) != self.source_fingerprint:
             raise ValidationError('Original source snapshot integrity failed.')
         # Recoverable access/technical exceptions may resolve after successful

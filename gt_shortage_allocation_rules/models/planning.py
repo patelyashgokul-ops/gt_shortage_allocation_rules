@@ -65,7 +65,7 @@ class Batch(models.Model):
             for field in ('source_move_ids', 'source_quant_ids', 'source_order_ids', 'source_partner_ids', 'source_picking_ids', 'source_sale_line_ids', 'source_reservation_line_ids', 'source_location_ids'):
                 domain &= Domain(field, 'not any!', ~Domain('id', 'access', 'read'))
             for field in ('picking_id', 'sale_line_id'):
-                domain &= Domain('source_move_ids', 'not any!', ~Domain(field, 'access', 'read'))
+                domain &= Domain('source_move_ids', 'not any!', Domain(field, '!=', False) & ~Domain(field, 'access', 'read'))
         return domain
     line_ids = fields.One2many('gt.allocation.line', 'batch_id', readonly=True)
     event_ids = fields.One2many('gt.allocation.event', 'batch_id', readonly=True)
