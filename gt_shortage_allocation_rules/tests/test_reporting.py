@@ -77,6 +77,9 @@ class TestReporting(AllocationCase):
 
     def test_reporting_rejects_forged_filters(self):
         service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        for invalid in ([], '', False, 0):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                service.dashboard(invalid)
         for filters in [{'domain': []}, {'model': 'stock.quant'}, {'order': 'id'}, {'company_id': True}, {'warehouse_id': '1'},
                         {'product_id': -1}, {'customer_id': 999999999}, {'strategy': 'sql'}, {'state': 'invalid'},
                         {'strategy': []}, {'state': {}}, {'state': 0},

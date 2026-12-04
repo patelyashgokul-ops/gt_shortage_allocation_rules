@@ -105,9 +105,10 @@ class Reporting(models.AbstractModel):
         for key, default in [('date_from', today-timedelta(days=30)), ('date_to', today)]:
             try:
                 raw = values.get(key)
-                if raw and (not isinstance(raw, str) or len(raw) != 10):
+                present = raw is not None and raw is not False and raw != ''
+                if present and (not isinstance(raw, str) or len(raw) != 10):
                     raise ValueError()
-                values[key] = fields.Date.to_date(raw) if raw else default
+                values[key] = fields.Date.to_date(raw) if present else default
             except (TypeError, ValueError):
                 raise ValidationError(_('Enter reporting dates in YYYY-MM-DD format.')) from None
         if not values['date_from'] or not values['date_to'] or not 0 <= (values['date_to']-values['date_from']).days <= 366:
@@ -308,7 +309,7 @@ class Reporting(models.AbstractModel):
 
     @api.model
     def dashboard(self, filters=None):
-        values = self._filters(filters or {})
+        values = self._filters({} if filters is None else filters)
         service = self.with_company(values['company_id'])
         live, customers, pending, diagnostics = service._live(values)
         history, trend = service._history(values)
