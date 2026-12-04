@@ -214,7 +214,9 @@ class Line(models.Model):
         raise AccessError('Demand snapshots are protected.')
 
     def _review_write(self, vals):
-        return super(Line, self).write(vals)
+        result = super(Line, self).write(vals)
+        self.env['gt.allocation.customer'].invalidate_model()
+        return result
 
     def unlink(self):
         raise AccessError('Demand snapshots cannot be deleted.')

@@ -68,6 +68,14 @@ class Workflow(models.Model):
     customer_ids = fields.One2many('gt.allocation.customer', 'batch_id', readonly=True)
     excluded_demand_count = fields.Integer(compute='_review_summary')
 
+    @api.model
+    def _save_simulation(self, company, warehouse, product):
+        batch = super()._save_simulation(company, warehouse, product)
+        self.env['gt.allocation.line'].flush_model()
+        batch.invalidate_recordset(['customer_ids'])
+        self.env['gt.allocation.customer'].invalidate_model()
+        return batch
+
     @api.depends('line_ids.reviewed_qty', 'line_ids.approved_qty', 'exception_ids')
     def _review_summary(self):
         for batch in self:
