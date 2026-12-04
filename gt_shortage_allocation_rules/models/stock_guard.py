@@ -208,6 +208,13 @@ class Move(models.Model):
         fence_moves(self)
         self._gt_enroll_new()
         managed_actor(self.env, self._gt_holds())
+        suspended = self.filtered(lambda m: m.sudo().gt_allocation_hold_id and (
+            m.sudo().gt_allocation_hold_id.attention or not m.sudo().gt_allocation_hold_id.scope_id._configuration_ok()))
+        for hold in suspended._gt_holds().filtered(lambda h: not h.attention):
+            hold._set({'attention': 'Managed stock configuration is unsupported. Restore it and ask an Allocation Manager to reconcile.'})
+            hold.scope_id._audit('reservation_discrepancy', hold.attention)
+        if suspended:
+            return super(Move, self-suspended)._action_assign(force_qty=force_qty)
         # The native selector/removal strategy remains responsible for physical
         # stock. The lower quantity API caps managed requests per authorization.
         return super()._action_assign(force_qty=force_qty)
@@ -479,6 +486,10 @@ class Picking(models.Model):
     def action_assign(self):
         result = super().action_assign()
         holds = self.move_ids._gt_holds()
+        if holds.filtered('attention'):
+            return dict(type='ir.actions.client', tag='display_notification', params=dict(
+                title='Allocation reconciliation required', type='warning', sticky=True,
+                message='Managed stock was not additionally reserved. Ask an Allocation Manager to resolve reservation drift or restore the supported stock configuration.'))
         if any(h._outstanding() > h._authorization()+1e-8 for h in holds):
             return dict(type='ir.actions.client', tag='display_notification', params=dict(
                 title='Allocation authorization limit', type='warning', sticky=True,

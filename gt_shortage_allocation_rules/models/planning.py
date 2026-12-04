@@ -283,7 +283,7 @@ class Event(models.Model):
     native_move_ids = fields.Many2many('stock.move', readonly=True, check_company=True)
     execution_reference = fields.Char(readonly=True)
     _origin_required = models.Constraint('CHECK(batch_id IS NOT NULL OR scope_id IS NOT NULL)', 'An audit event requires a batch or managed scope.')
-    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution', 'execution_requested', 'execution_blocked', 'entitlement_consumption', 'entitlement_cancellation', 'reservation_release', 'operational_reconciliation', 'backorder_transfer', 'scope_retirement', 'normal_stock_release', 'normal_stock_authorization', 'reservation_discrepancy', 'partial_delivery_reconciliation')], required=True)
+    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution', 'execution_requested', 'execution_blocked', 'entitlement_consumption', 'entitlement_cancellation', 'reservation_release', 'operational_reconciliation', 'backorder_transfer', 'scope_enrollment', 'scope_retirement', 'normal_stock_release', 'normal_stock_authorization', 'reservation_discrepancy', 'partial_delivery_reconciliation')], required=True)
     actor_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     event_timestamp = fields.Datetime(required=True)
     previous_state = fields.Selection(STATES)

@@ -50,6 +50,47 @@ class Scope(models.Model):
     def _set(self, values):
         return super(Scope, self.sudo()).write(values)
 
+    @api.model
+    def _bootstrap(self, policy, system=False):
+        """Trusted one-time enrollment at policy activation or module upgrade."""
+        if system:
+            if not self.env.su:
+                raise AccessError('System enrollment is restricted to module lifecycle execution.')
+        elif (not self.env.user.active or self.env.user.share or
+              not self.env.user.has_group(P+'group_manager') or policy.company_id not in self.env.companies):
+            raise AccessError('An authorized manager must activate managed stock controls.')
+        self.env['gt.allocation.stock.fence']._configuration([policy.company_id.id], exclusive=True)
+        scope = self.sudo().search([('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),
+                                   ('product_id', '=', policy.product_id.id)], limit=1)
+        if scope and scope.state == 'active':
+            return scope
+        locations = self.env['stock.location'].sudo().search([('id', 'child_of', policy.warehouse_id.lot_stock_id.id),
+            ('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),
+            ('usage', '=', 'internal'), ('active', '=', True)])
+        values = dict(company_id=policy.company_id.id, warehouse_id=policy.warehouse_id.id,
+            product_id=policy.product_id.id, policy_id=policy.id, location_ids=[fields.Command.set(locations.ids)], state='active')
+        if scope:
+            scope._set(values)
+        else:
+            scope = super(Scope, self.sudo()).create(values)
+        self.env['gt.allocation.stock.fence']._scope(scope)
+        moves = self.env['stock.move'].sudo().search([('company_id', '=', policy.company_id.id),
+            ('product_id', '=', policy.product_id.id), ('picking_type_id', '=', policy.warehouse_id.out_type_id.id),
+            ('location_id', '=', policy.warehouse_id.lot_stock_id.id), ('location_dest_id.usage', '=', 'customer'),
+            ('sale_line_id.order_id.state', '=', 'sale'), ('state', 'not in', ['done', 'cancel']),
+            ('procure_method', '=', 'make_to_stock'), ('move_orig_ids', '=', False), ('move_dest_ids', '=', False)], limit=20001)
+        if len(moves) > 20000:
+            raise ValidationError('Initial managed enrollment exceeds the 20,000-record supported bound.')
+        for move in moves:
+            if move.gt_allocation_hold_id or move.restrict_partner_id or move.picking_id.owner_id or move.origin_returned_move_id:
+                continue
+            if any(line.owner_id or line.package_id or line.result_package_id or line.lot_id or line.location_id not in locations for line in move.move_line_ids):
+                continue
+            self.env['gt.allocation.hold']._enroll(scope, move, baseline=sum(move.move_line_ids.mapped('quantity_product_uom')))
+        scope._audit('scope_enrollment', 'Trusted initial enrollment captured existing native reservation baselines. Future demand receives zero new authorization.',
+                     new={'policy_id': policy.id, 'native_moves': moves.ids})
+        return scope
+
     def _manager(self):
         self.ensure_one()
         self.check_access('read')
@@ -103,6 +144,8 @@ class Scope(models.Model):
             # env.uid remains the actual originating actor under sudo().
             self.env['gt.allocation.event']._record_event(batch.sudo(), kind, batch.state, batch.state,
                 reason, old, dict(new or {}, scope_id=self.id))
+        else:
+            self.env['gt.allocation.event']._record_scope(self.sudo(), kind, reason, old, new)
 
     def action_retire(self, reason=None):
         self._manager()
@@ -114,8 +157,18 @@ class Scope(models.Model):
             raise ValidationError('Resolve all open managed demand and authorization before retiring its scope.')
         if self.batch_ids.filtered(lambda b: b.state == 'approved'):
             raise ValidationError('Resolve outstanding approved batches before retirement.')
+        if self.env['gt.allocation.policy'].sudo().search_count([('company_id', '=', self.company_id.id),
+                ('warehouse_id', '=', self.warehouse_id.id), ('product_id', '=', self.product_id.id),
+                ('status', '=', 'enabled'), ('active', '=', True)]):
+            raise ValidationError('Retire enabled planning policy revisions before final operational scope retirement.')
         self._set(dict(state='retired', retirement_reason=reason, retired_by=self.env.uid, retired_at=fields.Datetime.now()))
         self._audit('scope_retirement', reason)
+        return True
+
+    def action_reconcile(self):
+        self._manager()
+        self.env['gt.allocation.stock.fence']._scope(self)
+        self.sudo().hold_ids._reconcile('Manager reconciliation of persistent managed scope.')
         return True
 
 
@@ -311,6 +364,8 @@ class Hold(models.Model):
             native_done = sum(line.quantity_product_uom for line in hold.move_ids.filtered(lambda m: m.state == 'done').move_line_ids)
             consumed = hold.protected_consumed+sum(hold.entitlement_ids.mapped('consumed_qty'))
             difference = []
+            if not hold.scope_id._configuration_ok():
+                difference.append('Restore the supported managed stock configuration before resolving this hold.')
             if hold.product_id.uom_id.compare(native_done, consumed):
                 difference.append('Native completed quantity differs from attributed delivery.')
             if hold.product_id.uom_id.compare(reserved, authorized) > 0:

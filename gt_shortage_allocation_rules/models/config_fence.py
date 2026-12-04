@@ -9,6 +9,12 @@ class Policy(models.Model):
         self.env['gt.allocation.stock.fence']._configuration(self.company_id.ids, exclusive=True)
         return super()._lock_scope()
 
+    def action_enable(self):
+        result = super().action_enable()
+        for policy in self:
+            self.env['gt.allocation.scope']._bootstrap(policy)
+        return result
+
     def action_new_revision(self):
         self.env['gt.allocation.stock.fence']._configuration(self.company_id.ids, exclusive=True)
         return super().action_new_revision()

@@ -1,6 +1,6 @@
 {
     'name': 'Shortage Allocation Rules',
-    'version': '20.0.4.0.0',
+    'version': '20.0.4.1.0',
     'author': 'Golok Technology',
     'support': 'patelyash.gokul@gmail.com',
     'license': 'OPL-1',
