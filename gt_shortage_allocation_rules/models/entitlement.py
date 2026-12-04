@@ -187,7 +187,9 @@ class Scope(models.Model):
     def action_reconcile(self):
         self._manager()
         self.env['gt.allocation.stock.fence']._scope(self)
-        holds = self.sudo().hold_ids
+        holds = self.env['gt.allocation.hold'].sudo().search([('scope_id', '=', self.id)], order='id', limit=20001)
+        if len(holds) > 20000:
+            raise ValidationError('This historical scope exceeds 20,000 managed holds. Reconcile selected allocation batches instead.')
         if holds:
             holds.with_env(self.env).check_access('read')
         holds._reconcile('Manager reconciliation of persistent managed scope.')

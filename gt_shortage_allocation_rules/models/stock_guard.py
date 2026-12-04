@@ -31,7 +31,7 @@ def stale_approvals(moves):
 class Move(models.Model):
     _inherit = 'stock.move'
 
-    gt_allocation_hold_id = fields.Many2one('gt.allocation.hold', readonly=True, copy=False, ondelete='restrict', check_company=True,
+    gt_allocation_hold_id = fields.Many2one('gt.allocation.hold', readonly=True, copy=False, ondelete='restrict', check_company=True, index=True,
         groups='gt_shortage_allocation_rules.group_user,gt_shortage_allocation_rules.group_manager,gt_shortage_allocation_rules.group_auditor')
     gt_allocation_protected = fields.Float(compute='_gt_info', string='Protected reservation coverage')
     gt_allocation_authorized = fields.Float(compute='_gt_info', string='Authorized coverage')
