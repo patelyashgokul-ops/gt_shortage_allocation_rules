@@ -84,7 +84,11 @@ export class AllocationDashboard extends Component {
         this.state.error = "";
         try {
             const data = await this.orm.call("gt.allocation.reporting", "dashboard", [JSON.parse(JSON.stringify(this.state.filters))]);
-            if (this.latest.current(generation)) this.state.data = data;
+            if (this.latest.current(generation)) {
+                this.state.data = data;
+                this.state.filters.date_from = data.date_from;
+                this.state.filters.date_to = data.date_to;
+            }
         } catch {
             if (this.latest.current(generation)) this.state.error = _t("Reporting unavailable. Review your filters, company permissions and source configuration, then refresh.");
         } finally {
@@ -99,6 +103,8 @@ export class AllocationDashboard extends Component {
             this.state.data = null;
             this.state.loading = true;
             this.state.filters = { company_id: Number(value) };
+            this.state.options = { companies: this.state.options.companies, warehouses: [], products: [], categories: [],
+                policies: [], customers: [], priorities: [], company_id: Number(value) };
             const generation = this.latest.next();
             try {
                 const options = await this.orm.call("gt.allocation.reporting", "filter_options", [Number(value)]);

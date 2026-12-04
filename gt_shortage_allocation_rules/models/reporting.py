@@ -376,6 +376,7 @@ class Reporting(models.AbstractModel):
         for row in customers:
             priority_groups[row['priority']].add(row['customer_id'])
         return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
+            date_from=values['date_from'].isoformat(), date_to=values['date_to'].isoformat(),
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
             historical_counts=dict(approved_batches=approved_count, overridden_batches=override_count,
                 override_rate=ratio(override_count, approved_count), rejected_batches=sum(row['rejected_activity'] for row in history),
