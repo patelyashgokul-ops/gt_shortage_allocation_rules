@@ -201,8 +201,11 @@ class TestStockExecution(AllocationCase):
         for field, value in [('batch_id', batch.id), ('approval_fingerprint', 'forged'), ('approval_revision', 999)]:
             with self.assertRaises(AccessError):
                 wizard.write({field: value})
-            with self.assertRaises(AccessError):
-                batch.env[wizard._name].create({'batch_id': batch.id, field: value})
+            if field != 'batch_id':
+                with self.assertRaises(AccessError):
+                    batch.env[wizard._name].create({'batch_id': batch.id, field: value})
+        with self.assertRaises(AccessError):
+            batch.env[wizard._name].create({'batch_id': batch.id, 'approved_total': 999})
 
     def test_apply_forged_context_cannot_enable_execution(self):
         batch = self.approved()
