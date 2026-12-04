@@ -321,6 +321,39 @@ class TestStockExecution(AllocationCase):
             result = batch.env[model].get_view(batch.env.ref('gt_shortage_allocation_rules.' + view).id, 'form')
             self.assertIn('execution_blocker', result['arch'])
 
+    def test_context_defaults_cannot_forge_execution_evidence(self):
+        context = dict(default_state='applied', default_actual_reserved_quantity=5,
+            default_actual_reserved_qty=5, default_approved_qty=5, default_applied_by=self.manager.id,
+            default_applied_at='2020-01-01 00:00:00', default_approval_fingerprint='forged',
+            default_execution_status='blocked', default_source_fingerprint='forged')
+        model = self.env['gt.allocation.batch'].with_user(self.manager).with_context(**context)
+        draft = model.create({'company_id': self.env.company.id, 'policy_id': self.policy.id})
+        self.assertEqual(draft.state, 'draft')
+        self.assertEqual(draft.execution_status, 'unavailable')
+        self.assertFalse(draft.actual_reserved_quantity)
+        self.assertFalse(draft.applied_by)
+        self.assertFalse(draft.applied_at)
+        self.assertFalse(draft.approval_fingerprint)
+        self.assertFalse(draft.source_fingerprint)
+        batch = self.proposal().with_context(**context)
+        # Re-create through the trusted simulation path with the hostile defaults.
+        fresh = batch._save_simulation(batch.company_id, batch.warehouse_id, batch.product_id)
+        self.assertFalse(any(fresh.line_ids.mapped('actual_reserved_qty')))
+        self.assertFalse(any(fresh.line_ids.mapped('approved_qty')))
+        self.assertEqual(fresh.state, 'simulated')
+        self.assertFalse(fresh.applied_by)
+
+    def test_context_defaults_cannot_resolve_execution_blocker(self):
+        batch = self.approved().with_context(default_resolved=True, default_resolved_by=self.manager.id,
+            default_resolved_at='2020-01-01 00:00:00', default_resolution_notes='forged')
+        self.wizard(batch, 'apply').action_confirm()
+        exception = batch.exception_ids.filtered(lambda e: e.code == 'PHASE4_RELEASE_BLOCKED')
+        self.assertTrue(exception)
+        self.assertFalse(exception.resolved)
+        self.assertFalse(exception.resolved_by)
+        self.assertFalse(exception.resolved_at)
+        self.assertFalse(exception.resolution_notes)
+
     def test_distributor_700_unit_native_diagnostic(self):
         self.product.name = 'Industrial Electrical Component'
         self.stock_fixture(self.warehouse, self.product, 700)

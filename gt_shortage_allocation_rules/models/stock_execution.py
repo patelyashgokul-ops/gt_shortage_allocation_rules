@@ -12,6 +12,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from ..services.calculation import canonical, fingerprint
+from .planning import trusted_defaults
 
 
 EXECUTION_BLOCKER = (
@@ -40,6 +41,9 @@ class Batch(models.Model):
         wizard = self.env['gt.allocation.apply.wizard'].create({'batch_id': self.id})
         return dict(type='ir.actions.act_window', res_model=wizard._name,
                     res_id=wizard.id, view_mode='form', target='new')
+
+    def action_execution_readiness(self):
+        return self.action_apply()
 
     def _request_execution(self, expected_revision, expected_fingerprint):
         self._authorize_workflow(manager=True)
@@ -79,6 +83,10 @@ class ApplyWizard(models.TransientModel):
     remaining_demand = fields.Float(related='batch_id.reviewed_remaining', compute_sudo=False)
     line_ids = fields.One2many(related='batch_id.line_ids', compute_sudo=False)
     execution_blocker = fields.Text(related='batch_id.execution_blocker', compute_sudo=False)
+
+    @api.model
+    def default_get(self, field_names):
+        return trusted_defaults(self, field_names)
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -10,7 +10,7 @@
     <field name="arch" type="xml">
       <form create="false" edit="false" delete="false">
 <header>
-<button name="action_apply" type="object" string="Review Execution Blocker" invisible="state != 'approved'" groups="gt_shortage_allocation_rules.group_manager"/>
+<button name="action_execution_readiness" type="object" string="Review Execution Blocker" invisible="state != 'approved'" groups="gt_shortage_allocation_rules.group_manager"/>
 <button name="action_submit" type="object" string="Submit for Approval" class="oe_highlight" invisible="state != 'simulated'" groups="gt_shortage_allocation_rules.group_user,gt_shortage_allocation_rules.group_manager"/>
 <button name="action_review" type="object" string="Review Allocation" invisible="state != 'submitted'" groups="gt_shortage_allocation_rules.group_manager"/>
 <button name="action_override" type="object" string="Override Allocation" invisible="state != 'submitted'" groups="gt_shortage_allocation_rules.group_manager"/>

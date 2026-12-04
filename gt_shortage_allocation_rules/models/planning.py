@@ -7,6 +7,12 @@ from odoo.exceptions import AccessError, ValidationError
 STATES = [(v, v.title()) for v in ('draft', 'simulated', 'submitted', 'approved', 'applied', 'stale', 'rejected', 'cancelled', 'closed')]
 
 
+def trusted_defaults(model, names):
+    """Immutable evidence uses declared defaults, never RPC/ir.default metadata."""
+    return {name: model._fields[name].default(model) for name in names
+            if name in model._fields and model._fields[name].default}
+
+
 class Batch(models.Model):
     _name = 'gt.allocation.batch'
     _description = 'Allocation Planning Batch'
@@ -70,6 +76,13 @@ class Batch(models.Model):
     line_ids = fields.One2many('gt.allocation.line', 'batch_id', readonly=True)
     event_ids = fields.One2many('gt.allocation.event', 'batch_id', readonly=True)
     state = fields.Selection(STATES, default='draft', required=True, readonly=True)
+
+    @api.model
+    def default_get(self, field_names):
+        result = trusted_defaults(self, field_names)
+        # Scope selectors remain normal user defaults; all evidence is trusted.
+        result.update(super().default_get([name for name in field_names if name in ('company_id', 'policy_id')]))
+        return result
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -182,6 +195,10 @@ class Line(models.Model):
     state = fields.Selection(STATES, default='draft', required=True)
     _move_unique = models.Constraint('UNIQUE(batch_id, stock_move_id)', 'A move may appear only once per batch.')
 
+    @api.model
+    def default_get(self, field_names):
+        return trusted_defaults(self, field_names)
+
     @api.constrains('stock_move_id', 'batch_id', 'sale_order_id', 'sale_order_line_id', 'picking_id', 'commercial_partner_id', 'product_id', 'product_uom_id', 'outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
     def _validate_snapshot(self):
         quantities = ('outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
@@ -271,6 +288,10 @@ class Event(models.Model):
     source_fingerprint = fields.Char(readonly=True)
     review_revision = fields.Integer(readonly=True)
     replacement_batch_id = fields.Many2one('gt.allocation.batch', check_company=True, ondelete='restrict')
+
+    @api.model
+    def default_get(self, field_names):
+        return trusted_defaults(self, field_names)
 
     @api.model_create_multi
     def create(self, vals_list):

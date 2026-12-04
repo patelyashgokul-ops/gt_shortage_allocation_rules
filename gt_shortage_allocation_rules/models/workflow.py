@@ -5,6 +5,7 @@ from psycopg2.errors import SerializationFailure, DeadlockDetected
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from ..services.calculation import fingerprint
+from .planning import trusted_defaults
 
 PREFIX = 'gt_shortage_allocation_rules.'
 REVIEW_ACTIVITY = PREFIX + 'activity_review'
@@ -416,8 +417,13 @@ class Workflow(models.Model):
             self._mark_stale('Source inputs changed during approval. Create a replacement simulation.')
             return self._notification('Source inputs changed during approval.', True)
         with self.env.cr.savepoint():
+            # Keep every constraint; group identical values to avoid repeating
+            # batch-wide constraints/access checks once per demand line.
+            groups = {}
             for line in self.line_ids:
-                line.sudo()._review_write({'approved_qty': line.reviewed_qty})
+                groups.setdefault(line.reviewed_qty, []).append(line.id)
+            for quantity, ids in groups.items():
+                self.env['gt.allocation.line'].browse(ids).sudo()._review_write({'approved_qty': quantity})
             self._workflow_write({'approval_fingerprint': self._approval_digest()})
             self._transition('approved', 'approval', 'Reviewed allocation authorized; no physical stock reserved.', approved_by=self.env.uid,
                 approved_at=fields.Datetime.now(), approval_review_revision=self.review_revision, approved_allocation_quantity=float(total))
@@ -469,6 +475,10 @@ class ExceptionRecord(models.Model):
     resolution_notes = fields.Text()
     resolved_by = fields.Many2one('res.users')
     resolved_at = fields.Datetime()
+
+    @api.model
+    def default_get(self, field_names):
+        return trusted_defaults(self, field_names)
 
     @api.model_create_multi
     def create(self, vals_list):
