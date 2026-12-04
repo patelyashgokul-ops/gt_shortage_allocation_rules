@@ -1,4 +1,4 @@
-﻿# Copyright 2026 Golok Technology
+# Copyright 2026 Golok Technology
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from .workflow import reason_text

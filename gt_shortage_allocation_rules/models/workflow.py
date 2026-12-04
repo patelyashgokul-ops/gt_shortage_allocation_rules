@@ -65,6 +65,7 @@ class Workflow(models.Model):
     reviewed_coverage = fields.Float(compute='_review_summary')
     approved_coverage = fields.Float(compute='_review_summary')
     customer_summary = fields.Json(compute='_review_summary')
+    customer_ids = fields.One2many('gt.allocation.customer', 'batch_id', readonly=True)
 
     @api.depends('line_ids.reviewed_qty', 'line_ids.approved_qty', 'exception_ids')
     def _review_summary(self):
@@ -428,3 +429,71 @@ class ExceptionRecord(models.Model):
     def _resolve(self, notes):
         super(ExceptionRecord, self.sudo()).write(dict(resolved=True, resolution_notes=notes, resolved_by=self.env.uid, resolved_at=fields.Datetime.now()))
         self.batch_id._event('exception_resolution', self.batch_id.state, notes, new={'exception': self.id, 'code': self.code})
+
+
+class CustomerSummary(models.Model):
+    _name = 'gt.allocation.customer'
+    _description = 'Allocation Commercial Customer Summary'
+    _auto = False
+    _log_access = False
+
+    batch_id = fields.Many2one('gt.allocation.batch', readonly=True)
+    company_id = fields.Many2one('res.company', readonly=True)
+    customer_id = fields.Many2one('res.partner', readonly=True)
+    priority = fields.Char(readonly=True)
+    quota = fields.Float(readonly=True)
+    order_count = fields.Integer(readonly=True)
+    outstanding = fields.Float(readonly=True)
+    protected = fields.Float(readonly=True)
+    unmet = fields.Float(readonly=True)
+    proposed = fields.Float(readonly=True)
+    reviewed = fields.Float(readonly=True)
+    approved = fields.Float(readonly=True)
+    difference = fields.Float(readonly=True)
+    remaining = fields.Float(readonly=True)
+    overridden = fields.Boolean(readonly=True)
+    reason = fields.Text(readonly=True)
+
+    def init(self):
+        self.env.cr.execute('''CREATE OR REPLACE VIEW gt_allocation_customer AS
+            SELECT min(id) AS id, batch_id, company_id, commercial_partner_id AS customer_id,
+            max(customer_priority_snapshot) AS priority, max(quota_percentage_snapshot) AS quota,
+            count(DISTINCT sale_order_id)::integer AS order_count,
+            sum(outstanding_demand_snapshot) AS outstanding, sum(existing_reservation_snapshot) AS protected,
+            sum(eligible_unmet_demand_snapshot) AS unmet, sum(proposed_qty) AS proposed,
+            sum(reviewed_qty) AS reviewed, sum(approved_qty) AS approved,
+            sum(reviewed_qty-proposed_qty) AS difference, sum(eligible_unmet_demand_snapshot-reviewed_qty) AS remaining,
+            bool_or(abs(reviewed_qty-proposed_qty)>0.00000001) AS overridden,
+            string_agg(DISTINCT allocation_reason, E'\\n') AS reason
+            FROM gt_allocation_line GROUP BY batch_id, company_id, commercial_partner_id''')
+
+    def action_orders(self):
+        self.ensure_one()
+        self.check_access('read')
+        orders = self.batch_id.line_ids.filtered(lambda l: l.commercial_partner_id == self.customer_id).sale_order_id
+        orders.check_access('read')
+        return dict(type='ir.actions.act_window', name='Customer Sales Orders', res_model='sale.order', view_mode='list,form', domain=[('id', 'in', orders.ids)])
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError('Customer summaries are read-only views of protected allocation lines.')
+
+    def write(self, vals):
+        raise AccessError('Customer summaries are read-only.')
+
+    def unlink(self):
+        raise AccessError('Customer summaries are read-only.')
+
+
+class ReviewActivity(models.Model):
+    _inherit = 'mail.activity'
+
+    @api.constrains('res_model_id', 'res_id', 'user_id', 'activity_type_id')
+    def _check_allocation_reviewer(self):
+        activity_type = self.env.ref(REVIEW_ACTIVITY, raise_if_not_found=False)
+        for activity in self:
+            if activity.activity_type_id != activity_type or activity.res_model != 'gt.allocation.batch':
+                continue
+            batch = self.env['gt.allocation.batch'].browse(activity.res_id)
+            if not activity.user_id.has_group(PREFIX + 'group_manager') or not batch._eligible_recipient(activity.user_id):
+                raise ValidationError('Allocation review activities require an active, authorized company Allocation Manager with full batch access.')

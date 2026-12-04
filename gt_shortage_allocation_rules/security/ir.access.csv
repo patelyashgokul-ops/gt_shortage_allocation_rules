@@ -34,6 +34,11 @@ restriction_exception_source,exception sources,gt.allocation.exception,,r,"[('ba
 access_exception_user,exception user,gt.allocation.exception,group_user,r,
 access_exception_manager,exception manager,gt.allocation.exception,group_manager,r,
 access_exception_auditor,exception auditor,gt.allocation.exception,group_auditor,r,
+restriction_customer,customer company,gt.allocation.customer,,r,"[('company_id','in',company_ids)]"
+restriction_customer_source,customer sources,gt.allocation.customer,,r,"[('batch_id','access','read')]"
+access_customer_user,customer user,gt.allocation.customer,group_user,r,
+access_customer_manager,customer manager,gt.allocation.customer,group_manager,r,
+access_customer_auditor,customer auditor,gt.allocation.customer,group_auditor,r,
 access_override_wizard,review override_wizard,gt.allocation.override.wizard,group_manager,crud,
 access_override_line,review override_line,gt.allocation.override.line,group_manager,crud,
 access_approve_wizard,review approve_wizard,gt.allocation.approve.wizard,group_manager,crud,

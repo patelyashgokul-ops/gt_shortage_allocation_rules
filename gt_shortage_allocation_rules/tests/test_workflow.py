@@ -393,9 +393,10 @@ class TestWorkflow(AllocationCase):
         with self.assertRaises(AccessError): batch.with_user(foreign).action_submit()
         with self.assertRaises(AccessError): batch.with_user(foreign).read(['source_snapshot'])
         for model, record in [('sale.order', batch.source_order_ids[:1]), ('stock.move', batch.source_move_ids[:1]), ('res.partner', batch.source_partner_ids[:1])]:
+            source_lines, events = batch.line_ids, batch.event_ids
             restriction = self.env['ir.access'].create({'name': 'Workflow source restriction', 'model_id': self.env['ir.model']._get_id(model),
                 'operation': 'r', 'domain': repr([('id', '!=', record.id)])})
-            for records, cols in [(batch, ['customer_summary']), (batch.line_ids, ['reviewed_qty']), (batch.event_ids, ['reason'])]:
+            for records, cols in [(batch, ['customer_summary']), (source_lines, ['reviewed_qty']), (events, ['reason'])]:
                 with self.assertRaises(AccessError): records.read(cols)
             restriction.unlink()
 
