@@ -173,7 +173,7 @@ class AllocationEngine(models.AbstractModel):
                 source=move.location_id.id, destination=move.location_dest_id.id, procurement=move.procure_method,
                 returned_move=move.origin_returned_move_id.id, scrap=move.is_scrap, move_warehouse=move.warehouse_id.id,
                 orig=sorted(move.move_orig_ids.ids), dest=sorted(move.move_dest_ids.ids), picked=move.picked,
-                sale=sale.id, order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
+                sale=sale.id, sale_demand=number(sale.product_uom_qty), order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
                 partner=order.partner_id.commercial_partner_id.id, date=str(move.picking_id.scheduled_date or ''),
                 order_date=str(order.date_order or ''), uom=move.uom_id.id, factor=move.uom_id.factor,
                 sale_uom=sale.product_uom_id.id, sale_factor=sale.product_uom_id.factor, owner=move.restrict_partner_id.id,

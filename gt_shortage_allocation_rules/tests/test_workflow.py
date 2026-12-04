@@ -143,7 +143,8 @@ class TestWorkflow(AllocationCase):
     def test_override_invalid_quantity_matrix_atomicity(self):
         batch = self.proposal()
         batch.action_submit()
-        for values in ([40, -1], [40, float('nan')], [40, float('inf')], [40, .5], [101, 0], [40, 30]):
+        digits = self.env['decimal.precision'].precision_get('Product Unit')
+        for values in ([40, -1], [40, float('nan')], [40, float('inf')], [40, 10 ** (-digits-1)], [101, 0], [40, 30]):
             with self.assertRaises(ValidationError), self.cr.savepoint(): self.override(batch, values)
             self.assertEqual(batch.line_ids.mapped('reviewed_qty'), [30, 30])
             self.assertEqual(batch.review_revision, 0)
@@ -291,16 +292,16 @@ class TestWorkflow(AllocationCase):
             lambda: self.warehouse.out_type_id.write({'reservation_method': 'at_confirm'}),
             lambda: self.warehouse.write({'delivery_steps': 'pick_ship'}),
             lambda: self.product.write({'tracking': 'lot'}),
-            lambda: self.env['decimal.precision'].search([('name', '=', 'Product Unit')]).write({'digits': 2}),
+            lambda: self.env['decimal.precision'].search([('name', '=', 'Product Unit')]).write({'digits': self.env['decimal.precision'].precision_get('Product Unit') + 1}),
             lambda: self.assign_priority(self.customer, self.make_priority(self.env.company, 'CHANGED')),
             lambda: self.customer.write({'parent_id': self.other.id})]
         class RollbackCase(Exception): pass
-        for action in actions:
+        for index, action in enumerate(actions):
             try:
                 with self.cr.savepoint():
                     action()
                     batch.action_check_freshness()
-                    self.assertEqual(batch.state, 'stale')
+                    self.assertEqual(batch.state, 'stale', 'source mutation index %s' % index)
                     self.assertFalse(batch.activity_ids)
                     raise RollbackCase()
             except RollbackCase:
@@ -384,7 +385,7 @@ class TestWorkflow(AllocationCase):
         customer = self.make_customer('External recipient', email='external@example.test')
         message = batch.message_post(body='Private allocation review', partner_ids=[customer.id, foreign.partner_id.id], notify_skip_followers=True)
         self.assertFalse(message.notification_ids)
-        self.assertFalse(message.mail_ids)
+        self.assertFalse(message.sudo().mail_ids)
 
     def test_company_and_source_access_isolation(self):
         batch = self.proposal()
