@@ -197,7 +197,8 @@ class Batch(models.Model):
         holds._native_consistency()
         self._workflow_write({'state': 'applied', 'execution_status': 'applied'})
         for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in (
-                'NATIVE_RESERVATION_FAILED', 'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED', 'PHASE4_RELEASE_BLOCKED')):
+                'NATIVE_RESERVATION_FAILED', 'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED',
+                'PROTECTED_RESERVATION_CHANGED', 'ENTITLEMENT_INCONSISTENCY', 'UNAUTHORIZED_RESERVATION', 'PHASE4_RELEASE_BLOCKED')):
             exception._resolve('The complete native reservation retry was independently verified successfully.')
         self._event('allocation_execution', 'approved', 'All additional native reservations independently verified.',
                     new=dict(execution_reference=reference, actual=verified, evidence_fingerprint=self.execution_fingerprint))

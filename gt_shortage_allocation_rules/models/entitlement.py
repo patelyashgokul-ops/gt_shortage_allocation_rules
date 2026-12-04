@@ -285,6 +285,7 @@ class Hold(models.Model):
             self.env['gt.allocation.engine'].sudo()._routes(self.product_id.route_ids | self.product_id.categ_id.total_route_ids, scope.warehouse_id)
             for line in move.move_line_ids:
                 if (line.product_id != self.product_id or line.company_id != self.company_id or
+                    line.picking_id != move.picking_id or
                     line.location_id not in scope.location_ids or line.location_dest_id != move.location_dest_id or
                     line.owner_id or line.package_id or line.result_package_id or line.lot_id or line.lot_name):
                     raise ValidationError('Managed stock reservations require eligible company-owned untracked source stock.')

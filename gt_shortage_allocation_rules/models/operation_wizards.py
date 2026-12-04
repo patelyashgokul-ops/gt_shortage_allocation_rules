@@ -17,6 +17,10 @@ class CloseWizard(models.TransientModel):
     batch_id = fields.Many2one('gt.allocation.batch', required=True, readonly=True)
     reason = fields.Text()
 
+    @api.model
+    def default_get(self, names):
+        return trusted_defaults(self, names)
+
     @api.model_create_multi
     def create(self, values):
         for value in values:
@@ -46,6 +50,10 @@ class ReleaseWizard(models.TransientModel):
     quantity = fields.Float(default=0)
     retire_missing = fields.Boolean(string='Retire missing authorization without changing native stock')
     reason = fields.Text()
+
+    @api.model
+    def default_get(self, names):
+        return trusted_defaults(self, names)
 
     @api.model_create_multi
     def create(self, values):

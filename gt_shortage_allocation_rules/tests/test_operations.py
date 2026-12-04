@@ -603,6 +603,38 @@ class TestOperations(AllocationCase):
         with self.assertRaises(ValidationError): move.sale_line_id.order_id.write({'partner_id': self.other.id})
         with self.assertRaises(ValidationError): move.sale_line_id.write({'product_id': self.make_product('Unrelated identity').id})
 
+    def test_operations_two_company_execution_and_backorder_visibility(self):
+        batch, move = self.single()
+        self.apply(batch)
+        company = self.make_company('Operational company isolated execution')
+        self.manager.company_ids |= company
+        company.allocation_reviewer_id = self.manager
+        warehouse = self.env['stock.warehouse'].search([('company_id', '=', company.id)], limit=1)
+        warehouse.out_type_id.reservation_method = 'manual'
+        policy = self.make_policy(warehouse, self.product, code='FOREIGN')
+        self.stock_fixture(warehouse, self.product, 40)
+        foreign_order = self.make_sale(warehouse, self.other, self.product, 100)
+        policy.with_user(self.manager).with_company(company).action_enable()
+        foreign = batch.with_company(company)._save_simulation(company, warehouse, self.product)
+        foreign.action_submit()
+        self.wizard(foreign, 'approve').action_confirm()
+        self.apply(foreign)
+        self.assertEqual(foreign.actual_reserved_quantity, 40)
+        self.assertEqual(self.delivery_moves(foreign_order).quantity, 40)
+        self.assertEqual(move.quantity, 60)
+        self.assertEqual(foreign.entitlement_ids.company_id, company)
+        self.assertEqual(batch.entitlement_ids.company_id, batch.company_id)
+        with self.assertRaises(AccessError): foreign.with_user(self.operator).read(['execution_evidence'])
+        with self.assertRaises(AccessError): foreign.entitlement_ids.with_user(self.operator).read(['applied_qty'])
+        self.deliver(move, 40)
+        child = move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        grants, events = batch.entitlement_ids, batch.event_ids
+        restriction = self.env['ir.access'].create(dict(name='Hide native backorder execution evidence',
+            model_id=self.env['ir.model']._get_id('stock.picking'), operation='r', domain=repr([('id', '!=', child.picking_id.id)])))
+        for record, names in ((batch, ['execution_evidence']), (grants, ['applied_qty']), (events, ['reason'])):
+            with self.assertRaises(AccessError): record.read(names)
+        restriction.unlink()
+
     def test_operations_mixed_owned_stock_excluded(self):
         self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 100, owner_id=self.other)
         batch, move = self.single()
