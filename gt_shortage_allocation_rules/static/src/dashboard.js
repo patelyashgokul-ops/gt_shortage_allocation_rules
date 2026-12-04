@@ -184,7 +184,7 @@ export class AllocationDashboard extends Component {
     }
     cell(row, key) {
         const value = row[key];
-        if (["scheduled", "detected"].includes(key)) return this.date(value);
+        if (["scheduled", "detected", "simulation_at", "approved_at", "applied_at"].includes(key)) return this.date(value);
         if (typeof value === "number") return this.fmt(value);
         if (typeof value === "boolean") return value ? _t("Yes") : _t("No");
         return value === null ? _t("Not Applicable") : value || "—";

@@ -218,6 +218,8 @@ class Reporting(models.AbstractModel):
                     reserved=float(calculation['reserved']), pending=float(calculation['unmet']), shortage=float(calculation['shortage']),
                     coverage=ratio(calculation['reserved'], calculation['outstanding']),
                     customers=len(calculation['customers']), orders=len({r['order'] for r in calculation['rows']}),
+                    customer_ids=[c['partner'] for c in calculation['customers']],
+                    order_ids=list({r['order'] for r in calculation['rows']}),
                     earliest=min((r['scheduled'] for r in calculation['rows'] if r['scheduled']), default=''),
                     protected=sum(protected.values()), move_ids=sorted(move_ids))
                 row['requires_review'] = any(hold.attention for hold in holds)
@@ -311,6 +313,9 @@ class Reporting(models.AbstractModel):
         if values.get('state'):
             batches = batches.filtered(lambda b: b.state == values['state'])
         exceptions = service._complete('gt.allocation.exception', [('batch_id', 'in', batches.ids)])
+        exception_counts = Counter((e.batch_id.warehouse_id.id, e.batch_id.product_id.id) for e in exceptions if not e.resolved and e.severity == 'blocking')
+        for row in live:
+            row['blocking_exceptions'] = exception_counts[(row['warehouse_id'], row['product_id'])]
         queue_definitions = [
             ('submitted', _('Awaiting Manager Approval'), _('Review the proposal and approve or reject.')),
             ('approved', _('Approved but Not Applied'), _('Open the batch and confirm controlled Apply.')),
@@ -376,14 +381,15 @@ class Reporting(models.AbstractModel):
             reconciliation=reconciliation,
             workflow=[dict(state=state, label=_(label), count=workflow[state], action=service._action('gt.allocation.batch', batches.filtered(lambda b: b.state == state).ids)) for state, label in STATES], queues=queues,
             counts=dict(managed_products=len(product_ids) if not diagnostics else None,
+                shortage_products=len({r['product_id'] for r in live if r['shortage'] > 0}) if not diagnostics else None,
                 shortage_cases=sum(r['shortage'] > 0 for r in live) if not diagnostics else None,
-                customers=len({r['customer_id'] for r in customers}) if not diagnostics else None,
-                orders=len({order for r in customers for order in r['order_ids']}) if not diagnostics else None),
+                customers=len({partner for r in live for partner in r['customer_ids']}) if not diagnostics else None,
+                orders=len({order for r in live for order in r['order_ids']}) if not diagnostics else None),
             priority_groups=[dict(priority=key, customers=len(ids)) for key, ids in sorted(priority_groups.items())],
             actions=dict(products=service._action('product.product', sorted(product_ids)),
                 shortages=service._action('gt.allocation.scope', [r['id'] for r in live if r['shortage'] > 0]),
-                customers=service._action('res.partner', list({r['customer_id'] for r in customers})),
-                orders=service._action('sale.order', list({order for r in customers for order in r['order_ids']})),
+                customers=service._action('res.partner', list({partner for r in live for partner in r['customer_ids']})),
+                orders=service._action('sale.order', list({order for r in live for order in r['order_ids']})),
                 demand=service._action('stock.move', sorted(seen for r in live for seen in r['move_ids']))),
             quantities=quantity, exceptions=[dict(id=e.id, code=e.code, severity=e.severity, description=e.description,
                 company=e.company_id.display_name, warehouse=e.batch_id.warehouse_id.display_name,
