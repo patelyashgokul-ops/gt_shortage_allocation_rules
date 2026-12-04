@@ -166,10 +166,10 @@ class Reporting(models.AbstractModel):
         line_domain = [('batch_id', 'in', batches.ids)]
         if values['customer_id']:
             line_domain.append(('commercial_partner_id', '=', values['customer_id'].id))
-        if values['priority_id']:
-            line_domain.append(('customer_priority_snapshot', '=', values['priority_id'].name))
         lines_by_batch = defaultdict(list)
         for line in self._complete('gt.allocation.line', line_domain):
+            if not self._historical_priority(line, values):
+                continue
             lines_by_batch[line.batch_id.id].append(line.id)
         result, trend = [], defaultdict(Counter)
         for batch in batches:
@@ -197,6 +197,7 @@ class Reporting(models.AbstractModel):
                 execution_approved=sum(lines.mapped('approved_qty')) if activity['applied_at'] and verified else 0,
                 unapplied_approval=batch.state == 'approved',
                 overridden_lines=len(lines.filtered(lambda line: line.override_reason)),
+                override_difference=sum(line.reviewed_qty-line.proposed_qty for line in lines),
                 approved_activity=activity['approved_at'],
                 rejected_activity=activity['rejected_at'], closed_activity=activity['closed_at'], stale_activity=activity['stale_at'],
                 proposal_coverage=ratio(sum(lines.mapped('proposed_qty')), sum(lines.mapped('eligible_unmet_demand_snapshot'))),
@@ -204,6 +205,14 @@ class Reporting(models.AbstractModel):
                 approval_hours=(batch.approved_at-batch.submitted_at).total_seconds()/3600 if batch.approved_at and batch.submitted_at else None,
                 execution_hours=(batch.applied_at-batch.approved_at).total_seconds()/3600 if verified and batch.applied_at and batch.approved_at else None))
         return result, [dict(date=day, **counts) for day, counts in sorted(trend.items())]
+
+    def _historical_priority(self, line, values):
+        """Use immutable original identities, including after a priority rename."""
+        if not values['priority_id']:
+            return True
+        original = (line.batch_id.source_snapshot or {}).get('priorities', [])
+        return any(partner == line.commercial_partner_id.id and priority == values['priority_id'].id
+                   for partner, priority, sequence, active in original)
 
     def _live(self, values):
         scopes = self._complete('gt.allocation.scope', self._domain(values) + [('state', '=', 'active')], 100)

@@ -2,12 +2,12 @@
     background: var(--body-bg, #f5f7fa);
     h1 { font-size: 1.7rem; color: var(--headings-color, #172b4d); }
     h2 { font-size: 1.2rem; margin: 1.2rem 0 .8rem; }
-    .gt_allocation_filters, .gt_allocation_cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 1rem; }
+    .gt_allocation_filters, .gt_allocation_cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(Min(100%, 210px), 1fr)); gap: 1rem; }
     .gt_allocation_card { background: var(--card-bg, #fff); border: 1px solid var(--border-color, #dce2eb); border-radius: .5rem; padding: 1rem; display: flex; flex-direction: column; gap: .5rem; color: inherit; }
     .gt_allocation_card strong { font-size: 1.7rem; color: var(--headings-color, #172b4d); }
     .gt_allocation_card small { font-size: .85rem; }
     button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #2864d7; outline-offset: 3px; }
-    .gt_allocation_charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1rem; }
+    .gt_allocation_charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(Min(100%, 360px), 1fr)); gap: 1rem; }
     .gt_allocation_chart { position: relative; height: 330px; min-width: 0; background: var(--card-bg, #fff); padding: .75rem; border-radius: .5rem; }
     .gt_allocation_table { overflow-x: auto; background: var(--card-bg, #fff); }
     th { white-space: nowrap; }
