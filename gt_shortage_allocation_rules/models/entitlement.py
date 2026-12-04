@@ -59,6 +59,11 @@ class Scope(models.Model):
         elif (not self.env.user.active or self.env.user.share or
               not self.env.user.has_group(P+'group_manager') or policy.company_id not in self.env.companies):
             raise AccessError('An authorized manager must activate managed stock controls.')
+        if not system:
+            policy.check_access('read')
+            policy.warehouse_id.check_access('read')
+            policy.product_id.check_access('read')
+            policy.warehouse_id.out_type_id.check_access('read')
         self.env['gt.allocation.stock.fence']._configuration([policy.company_id.id], exclusive=True)
         scope = self.sudo().search([('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),
                                    ('product_id', '=', policy.product_id.id)], limit=1)
@@ -85,6 +90,12 @@ class Scope(models.Model):
             ('procure_method', '=', 'make_to_stock'), ('move_orig_ids', '=', False), ('move_dest_ids', '=', False)], limit=20001)
         if len(moves) > 20000:
             raise ValidationError('Initial managed enrollment exceeds the 20,000-record supported bound.')
+        if not system and moves:
+            visible = moves.with_env(self.env)
+            visible.check_access('read')
+            visible.picking_id.check_access('read')
+            visible.sale_line_id.check_access('read')
+            visible.sale_line_id.order_id.check_access('read')
         for move in moves:
             if move.gt_allocation_hold_id or move.restrict_partner_id or move.picking_id.owner_id or move.origin_returned_move_id:
                 continue
@@ -159,6 +170,8 @@ class Scope(models.Model):
         self.env['gt.allocation.stock.fence']._configuration([self.company_id.id], exclusive=True)
         self.env['gt.allocation.stock.fence']._scope(self)
         holds = self.sudo().hold_ids
+        if holds:
+            holds.with_env(self.env).check_access('read')
         if any(h._outstanding() or h._authorization() for h in holds):
             raise ValidationError('Resolve all open managed demand and authorization before retiring its scope.')
         if self.batch_ids.filtered(lambda b: b.state == 'approved'):
@@ -174,7 +187,10 @@ class Scope(models.Model):
     def action_reconcile(self):
         self._manager()
         self.env['gt.allocation.stock.fence']._scope(self)
-        self.sudo().hold_ids._reconcile('Manager reconciliation of persistent managed scope.')
+        holds = self.sudo().hold_ids
+        if holds:
+            holds.with_env(self.env).check_access('read')
+        holds._reconcile('Manager reconciliation of persistent managed scope.')
         return True
 
 

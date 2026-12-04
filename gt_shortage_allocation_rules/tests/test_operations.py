@@ -691,10 +691,12 @@ class TestOperations(AllocationCase):
         self.deliver(move, 40)
         child = move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
         grants, events = batch.entitlement_ids, batch.event_ids
+        scope = batch.managed_scope_id
         restriction = self.env['ir.access'].create(dict(name='Hide native backorder execution evidence',
             model_id=self.env['ir.model']._get_id('stock.picking'), operation='r', domain=repr([('id', '!=', child.picking_id.id)])))
         for record, names in ((batch, ['execution_evidence']), (grants, ['applied_qty']), (events, ['reason'])):
             with self.assertRaises(AccessError): record.read(names)
+        with self.assertRaises(AccessError): scope.action_reconcile()
         restriction.unlink()
 
     def test_operations_mixed_owned_stock_excluded(self):
