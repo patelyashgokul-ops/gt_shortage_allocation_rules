@@ -87,6 +87,10 @@ class Batch(models.Model):
     def write(self, vals):
         raise AccessError('Batch updates require server-side workflow actions, deferred to subsequent phases.')
 
+    def _workflow_write(self, vals):
+        """Private capability: never exposed by RPC or a context flag."""
+        return super(Batch, self).write(vals)
+
     def unlink(self):
         raise AccessError('Allocation evidence cannot be deleted.')
 
@@ -154,6 +158,7 @@ class Line(models.Model):
     existing_reservation_snapshot = fields.Float()
     eligible_unmet_demand_snapshot = fields.Float()
     proposed_qty = fields.Float()
+    reviewed_qty = fields.Float(readonly=True)
     approved_qty = fields.Float()
     actual_reserved_qty = fields.Float()
     remaining_qty = fields.Float()
@@ -198,6 +203,9 @@ class Line(models.Model):
     def write(self, vals):
         raise AccessError('Demand snapshots are protected.')
 
+    def _review_write(self, vals):
+        return super(Line, self).write(vals)
+
     def unlink(self):
         raise AccessError('Demand snapshots cannot be deleted.')
 
@@ -227,7 +235,7 @@ class Line(models.Model):
             product_uom_id=result['policy'].product_id.uom_id.id, customer_priority_snapshot=row['priority_name'],
             quota_percentage_snapshot=result['quotas'].get(row['partner'], 0), scheduled_date_snapshot=row['scheduled'] or False,
             outstanding_demand_snapshot=float(row['outstanding']), existing_reservation_snapshot=float(row['reserved']),
-            eligible_unmet_demand_snapshot=float(row['unmet']), proposed_qty=float(row['allocation']), remaining_qty=float(row['remaining']),
+            eligible_unmet_demand_snapshot=float(row['unmet']), proposed_qty=float(row['allocation']), reviewed_qty=float(row['allocation']), remaining_qty=float(row['remaining']),
             allocation_reason=message, reason_codes=codes, initial_quota_qty=float(row['initial']) if strategy == 'quota' else 0,
             redistributed_qty=float(row['redistributed']), rounding_adjustment_qty=float(row['rounding']), state='simulated')
 
@@ -240,7 +248,7 @@ class Event(models.Model):
 
     batch_id = fields.Many2one('gt.allocation.batch', required=True, ondelete='restrict', check_company=True)
     company_id = fields.Many2one(related='batch_id.company_id', store=True)
-    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure')], required=True)
+    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution')], required=True)
     actor_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     event_timestamp = fields.Datetime(required=True)
     previous_state = fields.Selection(STATES)
@@ -248,6 +256,9 @@ class Event(models.Model):
     reason = fields.Text()
     old_values = fields.Json()
     new_values = fields.Json()
+    source_fingerprint = fields.Char(readonly=True)
+    review_revision = fields.Integer(readonly=True)
+    replacement_batch_id = fields.Many2one('gt.allocation.batch', check_company=True, ondelete='restrict')
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -257,7 +268,7 @@ class Event(models.Model):
         # Private ORM method: RPC cannot call it; no client-controlled bypass flag.
         batch.ensure_one()
         batch.check_access('write')
-        return super(Event, self.sudo()).create({'batch_id': batch.id, 'event_type': event_type, 'actor_id': self.env.uid, 'event_timestamp': fields.Datetime.now(), 'previous_state': previous_state, 'new_state': new_state, 'reason': reason, 'old_values': old_values, 'new_values': new_values})
+        return super(Event, self.sudo()).create({'batch_id': batch.id, 'event_type': event_type, 'actor_id': self.env.uid, 'event_timestamp': fields.Datetime.now(), 'previous_state': previous_state, 'new_state': new_state, 'reason': reason, 'old_values': old_values, 'new_values': new_values, 'source_fingerprint': batch.source_fingerprint, 'review_revision': batch.review_revision, 'replacement_batch_id': (new_values or {}).get('replacement_batch_id')})
 
     def write(self, vals):
         raise AccessError('Audit events are immutable.')
