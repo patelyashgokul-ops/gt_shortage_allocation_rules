@@ -63,15 +63,6 @@ class Batch(models.Model):
         return self._notification(EXECUTION_BLOCKER, True)
 
 
-class Event(models.Model):
-    _inherit = 'gt.allocation.event'
-
-    event_type = fields.Selection(selection_add=[
-        ('execution_requested', 'Execution requested'),
-        ('execution_blocked', 'Execution blocked'),
-    ], ondelete={'execution_requested': 'restrict', 'execution_blocked': 'restrict'})
-
-
 class ApplyWizard(models.TransientModel):
     _name = 'gt.allocation.apply.wizard'
     _description = 'Confirm Approved Allocation Execution'

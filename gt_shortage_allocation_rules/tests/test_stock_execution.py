@@ -6,16 +6,42 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.service.model import call_kw
 from odoo.tests.common import tagged
 
-from .test_workflow import TestWorkflow
+from . import test_workflow
+from .common import AllocationCase
 
 
 @tagged('post_install', '-at_install')
-class TestStockExecution(TestWorkflow):
+class TestStockExecution(AllocationCase):
     """Real native reservations inside an unconditional rollback diagnostic.
 
-    Do not count inherited workflow methods twice in the report. The runner
-    executes them again as regression coverage; only new methods are Phase 4.
+    Helpers are reused without inheriting earlier test methods.
     """
+
+    proposal = test_workflow.TestWorkflow.proposal
+    wizard = test_workflow.TestWorkflow.wizard
+    native = test_workflow.TestWorkflow.native
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        prefix = 'gt_shortage_allocation_rules.'
+        cls.env.user.group_ids |= cls.env.ref(prefix + 'group_manager')
+        cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.env.company.id)], limit=1)
+        cls.warehouse.out_type_id.reservation_method = 'manual'
+        cls.product = cls.make_product('Phase 4 rollback diagnostic')
+        cls.customer = cls.make_customer('Native A')
+        cls.other = cls.make_customer('Native B')
+        cls.policy = cls.make_policy(cls.warehouse, cls.product)
+        cls.policy.strategy = 'proportional'
+        cls.policy.action_enable()
+        cls.manager = cls.make_user('native_manager', role='manager')
+        cls.operator = cls.make_user('native_operator')
+        cls.auditor = cls.make_user('native_auditor', role='auditor')
+        cls.stranger = cls.make_user('native_stranger')
+        cls.stranger.group_ids -= cls.env.ref(prefix + 'group_user')
+        for user in (cls.manager, cls.operator, cls.auditor, cls.stranger):
+            user.group_ids |= cls.env.ref('stock.group_stock_manager') | cls.env.ref('sales_team.group_sale_manager')
+        cls.env.company.allocation_reviewer_id = cls.manager
 
     def approved(self):
         batch = self.proposal()

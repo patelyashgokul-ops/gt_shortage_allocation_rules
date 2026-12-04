@@ -260,7 +260,7 @@ class Event(models.Model):
 
     batch_id = fields.Many2one('gt.allocation.batch', required=True, ondelete='restrict', check_company=True)
     company_id = fields.Many2one(related='batch_id.company_id', store=True)
-    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution')], required=True)
+    event_type = fields.Selection([(x, x.title()) for x in ('simulation', 'submission', 'approval', 'rejection', 'manual_override', 'stale_detection', 'allocation_execution', 'execution_exception', 'cancellation', 'closure', 'replacement', 'exception_detection', 'exception_resolution', 'execution_requested', 'execution_blocked')], required=True)
     actor_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     event_timestamp = fields.Datetime(required=True)
     previous_state = fields.Selection(STATES)
