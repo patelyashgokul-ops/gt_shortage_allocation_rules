@@ -115,6 +115,9 @@ class Policy(models.Model):
                 raise ValidationError('Only untracked inventory products are supported.')
             if rec.status == 'enabled':
                 wh = rec.warehouse_id
+                operation = wh.out_type_id
+                if not operation.active or operation.code != 'outgoing' or operation.company_id != rec.company_id or operation.warehouse_id != wh or operation.default_location_dest_id.usage != 'customer':
+                    raise ValidationError('The managed warehouse must have an active outgoing customer delivery operation owned by the same company.')
                 if wh.delivery_steps != 'ship_only' or wh.out_type_id.reservation_method != 'manual' or wh.out_type_id.default_location_src_id != wh.lot_stock_id:
                     raise ValidationError('Configure one-step outgoing deliveries with manual reservation and the warehouse stock source before enabling.')
                 if rec.active:

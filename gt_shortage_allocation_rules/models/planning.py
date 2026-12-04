@@ -47,6 +47,7 @@ class Batch(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        self.check_access('create')
         for vals in vals_list:
             if set(vals) - {'policy_id', 'company_id'}:
                 raise AccessError('Only company and policy may be supplied for a draft batch.')
