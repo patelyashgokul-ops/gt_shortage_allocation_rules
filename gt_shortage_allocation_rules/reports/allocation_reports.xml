@@ -1,0 +1,55 @@
+<odoo>
+    <record id="action_allocation_pdf" model="ir.actions.report">
+        <field name="name">Shortage Allocation Summary</field><field name="model">gt.allocation.batch</field>
+        <field name="report_type">qweb-pdf</field><field name="report_name">gt_shortage_allocation_rules.allocation_summary</field>
+        <field name="binding_model_id" ref="model_gt_allocation_batch"/><field name="binding_type">report</field>
+    </record>
+    <record id="action_customer_pdf" model="ir.actions.report">
+        <field name="name">Customer Allocation Statement</field><field name="model">res.partner</field>
+        <field name="report_type">qweb-pdf</field><field name="report_name">gt_shortage_allocation_rules.customer_statement</field>
+    </record>
+    <template id="allocation_summary">
+        <t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="company" t-value="o.company_id"/>
+            <t t-call="web.external_layout"><div class="page">
+                <h2>Shortage Allocation Summary</h2>
+                <div t-if="o.state in ('draft','simulated','submitted','stale','rejected','cancelled')" class="alert alert-warning"><strong>PROPOSAL — NOT APPROVED OR RESERVED</strong></div>
+                <div t-if="o.state == 'approved'" class="alert alert-warning"><strong>APPROVED — STOCK RESERVATION NOT YET EXECUTED</strong></div>
+                <div t-if="o.state in ('applied','closed')" class="alert alert-info">Applied quantities record verified historical execution. They do not certify current reservations after delivery, release or reconciliation.</div>
+                <table class="table table-sm"><tbody>
+                    <tr><th>Allocation Reference</th><td t-field="o.name"/><th>Workflow State</th><td t-field="o.state"/></tr>
+                    <tr><th>Company</th><td t-field="o.company_id"/><th>Warehouse</th><td t-field="o.warehouse_id"/></tr>
+                    <tr><th>Product</th><td t-field="o.product_id"/><th>Snapshot UoM</th><td t-field="o.product_uom_id"/></tr>
+                    <tr><th>Policy</th><td t-field="o.policy_id"/><th>Policy Revision</th><td t-field="o.policy_revision_snapshot"/></tr>
+                    <tr><th>Strategy</th><td t-field="o.strategy_snapshot"/><th>Calculation Time</th><td t-field="o.allocation_timestamp"/></tr>
+                    <tr><th>Requested By</th><td t-field="o.requested_by"/><th>Approval</th><td><span t-field="o.approved_by"/> <span t-field="o.approved_at"/></td></tr>
+                    <tr><th>Execution</th><td><span t-field="o.applied_by"/> <span t-field="o.applied_at"/></td><th>Execution Reference</th><td t-field="o.execution_reference"/></tr>
+                </tbody></table>
+                <h3>Original Stock and Demand Snapshot</h3>
+                <p>All quantities in <span t-field="o.product_uom_id"/> at the calculation timestamp.</p>
+                <table class="table table-sm"><thead style="display:table-header-group"><tr><th>Physical Stock</th><th>Protected Pool Reservations</th><th>Eligible Unreserved Stock</th><th>Outstanding Demand</th><th>Eligible Unmet Demand</th><th>Shortage</th></tr></thead><tbody><tr><td t-field="o.physical_stock_snapshot"/><td t-field="o.protected_reserved_quantity_snapshot"/><td t-field="o.eligible_available_quantity_snapshot"/><td t-field="o.outstanding_demand_snapshot"/><td t-field="o.eligible_unmet_demand_snapshot"/><td t-field="o.shortage_quantity"/></tr></tbody></table>
+                <h3>Allocation Decisions — Historical Snapshots</h3>
+                <table class="table table-sm" style="font-size:10px"><thead style="display:table-header-group"><tr><th>Customer / Sales Order</th><th>Priority</th><th>Quota %</th><th>Eligible Unmet Demand</th><th>Proposed</th><th>Approved</th><th>Historical Applied</th><th>Snapshot Remaining</th></tr></thead><tbody>
+                    <t t-foreach="o.line_ids" t-as="line"><tr style="page-break-inside:avoid"><td><span t-field="line.commercial_partner_id"/><br/><span t-field="line.sale_order_id"/></td><td t-field="line.customer_priority_snapshot"/><td t-field="line.quota_percentage_snapshot"/><td t-field="line.eligible_unmet_demand_snapshot"/><td t-field="line.proposed_qty"/><td t-field="line.approved_qty"/><td t-field="line.actual_reserved_qty"/><td t-field="line.remaining_qty"/></tr>
+                    <tr t-if="line.override_reason" style="page-break-inside:avoid"><td colspan="8"><strong>Manager Override Reason: </strong><span t-field="line.override_reason"/></td></tr></t>
+                </tbody></table>
+                <div t-if="o.override_reason"><strong>Review Remarks: </strong><span t-field="o.override_reason"/></div>
+                <div t-foreach="o.exception_ids" t-as="exception"><strong t-esc="exception.code"/>: <span t-field="exception.description"/> <span t-field="exception.corrective_action"/></div>
+                <p class="small">Generated: <span t-esc="context_timestamp(generated_at).strftime('%Y-%m-%d %H:%M:%S %Z')"/></p>
+            </div></t>
+        </t></t>
+    </template>
+    <template id="customer_statement">
+        <t t-call="web.html_container"><t t-set="o" t-value="customer"/><t t-call="web.external_layout"><div class="page">
+            <h2>Customer Allocation Statement</h2><p>Internal distributor management report</p>
+            <p><strong>Company: </strong><span t-field="company.name"/><br/><strong>Commercial Customer: </strong><span t-field="customer.name"/><br/><strong>Generated: </strong><span t-esc="context_timestamp(generated_at).strftime('%Y-%m-%d %H:%M:%S %Z')"/></p>
+            <h3>Current Demand and Native Reservation Coverage</h3>
+            <p>Current priority and quota are configuration values. Historical policy quotas remain captured on their original allocation lines. Quantities are separated by product and UoM.</p>
+            <table class="table table-sm" style="font-size:10px"><thead style="display:table-header-group"><tr><th>Product / Warehouse</th><th>UoM</th><th>Current Priority / Quota %</th><th>Outstanding</th><th>Reserved</th><th>Pending</th><th>Coverage %</th></tr></thead><tbody><tr t-foreach="report_data['customers']" t-as="row" style="page-break-inside:avoid"><td><span t-esc="row['product']"/><br/><span t-esc="row['warehouse']"/></td><td t-esc="row['uom']"/><td><span t-esc="row['priority']"/> / <span t-esc="row['quota']"/></td><td t-esc="row['outstanding']"/><td t-esc="row['reserved']"/><td t-esc="row['pending']"/><td t-esc="row['coverage'] if row['coverage'] is not None else 'Not Applicable'"/></tr></tbody></table>
+            <h3>Sales Order Demand</h3><table class="table table-sm"><thead style="display:table-header-group"><tr><th>Sales Order</th><th>Delivery</th><th>Product</th><th>UoM</th><th>Outstanding</th><th>Reserved</th><th>Pending</th></tr></thead><tbody><tr t-foreach="report_data['pending']" t-as="row" style="page-break-inside:avoid"><td t-esc="row['order']"/><td t-esc="row['picking']"/><td t-esc="row['product']"/><td t-esc="row['uom']"/><td t-esc="row['outstanding']"/><td t-esc="row['reserved']"/><td t-esc="row['pending']"/></tr></tbody></table>
+            <h3>Historical Allocation Activity in Selected Period</h3><p>Simulation quantities use calculation date; approved quantities use approval date; successful applied quantities use execution date. Unapplied approval is not a reservation.</p>
+            <table class="table table-sm"><thead style="display:table-header-group"><tr><th>Allocation</th><th>Product / Warehouse</th><th>Snapshot UoM</th><th>Proposed</th><th>Approved</th><th>Historical Applied</th></tr></thead><tbody><tr t-foreach="report_data['history']" t-as="row" style="page-break-inside:avoid"><td t-esc="row['reference']"/><td><span t-esc="row['product']"/> / <span t-esc="row['warehouse']"/></td><td t-esc="row['uom']"/><td t-esc="row['proposed']"/><td t-esc="row['approved']"/><td t-esc="row['applied']"/></tr></tbody></table>
+            <h3>Native Delivery Attribution</h3><p>Delivered quantities below are consumption attributed to applied allocation entitlements. Protected reservations are consumed first under the existing stock lifecycle rules.</p>
+            <table class="table table-sm"><thead style="display:table-header-group"><tr><th>Allocation</th><th>Product</th><th>Snapshot UoM</th><th>Historical Applied</th><th>Delivered Attribution</th></tr></thead><tbody><tr t-foreach="report_data['reconciliation']" t-as="row"><td t-esc="row['reference']"/><td t-esc="row['product']"/><td t-esc="row['uom']"/><td t-esc="row['applied']"/><td t-esc="row['delivered']"/></tr></tbody></table>
+        </div></t></t>
+    </template>
+</odoo>
