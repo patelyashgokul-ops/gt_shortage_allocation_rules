@@ -490,14 +490,17 @@ class Reporting(models.AbstractModel):
             model = queue['action']['res_model']
             records = self.env[model].browse(ids)
             if model == 'gt.allocation.batch':
-                dates = records.mapped('write_date')
+                event_type = {'failed': 'execution_blocked', 'drift': 'reservation_discrepancy', 'reconcile': 'reservation_discrepancy'}.get(queue['key'])
+                dates = records.event_ids.filtered(lambda event: event.event_type == event_type).mapped('event_timestamp') if event_type else []
                 owners = (records.company_id.allocation_reviewer_id if manager else self.env['res.users']) if queue['key'] != 'stale' else records.requested_by
                 warehouses, products = records.warehouse_id, records.product_id
             elif model == 'gt.allocation.exception':
                 dates, owners = records.mapped('detected_at'), records.company_id.allocation_reviewer_id if manager else self.env['res.users']
                 warehouses, products = records.batch_id.warehouse_id, records.batch_id.product_id
             else:
-                dates, owners = records.mapped('create_date'), records.company_id.allocation_reviewer_id if manager else self.env['res.users']
+                # Current eligibility has no recorded onset. Scope creation time
+                # is not the age of a shortage or normal-stock condition.
+                dates, owners = [], records.company_id.allocation_reviewer_id if manager else self.env['res.users']
                 warehouses, products = records.warehouse_id, records.product_id
             oldest = min((date for date in dates if date), default=None)
             queue.setdefault('oldest', '')
