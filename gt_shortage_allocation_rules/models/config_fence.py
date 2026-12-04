@@ -12,7 +12,7 @@ class Policy(models.Model):
     def action_enable(self):
         result = super().action_enable()
         for policy in self:
-            self.env['gt.allocation.scope']._bootstrap(policy)
+            self.env['gt.allocation.scope']._bootstrap(policy, system=self.env.su)
         return result
 
     def action_new_revision(self):

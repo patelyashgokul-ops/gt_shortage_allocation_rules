@@ -484,7 +484,10 @@ class TestOperations(AllocationCase):
                 return original(record, need, *args, **kwargs)+1
             with patch.object(type(move), '_update_reserved_quantity', reserve): self.apply(batch)
             self.assertEqual(self.native(), before)
-            self.assertEqual(batch.state, 'approved')
+            current = batch.env['gt.allocation.engine']._collect(batch.company_id, batch.warehouse_id, batch.product_id)['source']
+            self.assertEqual(current, batch.source_snapshot,
+                {key: (batch.source_snapshot.get(key), current.get(key)) for key in current if current[key] != batch.source_snapshot.get(key)})
+            self.assertEqual(batch.state, 'approved', (mode, batch.event_ids.mapped('reason')))
             self.assertFalse(batch.entitlement_ids)
 
     def test_operations_company_and_identity_transfer_denied(self):

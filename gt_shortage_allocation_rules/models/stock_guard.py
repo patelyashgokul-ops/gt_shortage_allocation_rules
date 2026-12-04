@@ -55,7 +55,8 @@ class Move(models.Model):
     def _gt_enroll_new(self):
         for move in self:
             if (move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer' or
-                    move.origin_returned_move_id or move.procure_method != 'make_to_stock'):
+                    move.origin_returned_move_id or move.procure_method != 'make_to_stock' or
+                    move.move_orig_ids or move.move_dest_ids or move.is_scrap or move.restrict_partner_id or move.picking_id.owner_id):
                 continue
             scopes = self.env['gt.allocation.scope'].sudo().search([
                 ('state', '=', 'active'), ('company_id', '=', move.company_id.id), ('product_id', '=', move.product_id.id),
@@ -369,9 +370,12 @@ class Quant(models.Model):
         return records
 
     def _gt_scopes(self):
-        return self.env['gt.allocation.scope'].sudo().search([('state', '=', 'active'),
-            ('company_id', 'in', self.company_id.ids), ('product_id', 'in', self.product_id.ids),
-            ('location_ids', 'in', self.location_id.ids)])
+        owned = self.filtered(lambda q: not q.owner_id and not q.package_id and not q.lot_id)
+        keys = {(q.company_id.id, q.product_id.id, q.location_id.id) for q in owned}
+        scopes = self.env['gt.allocation.scope'].sudo().search([('state', '=', 'active'),
+            ('company_id', 'in', owned.company_id.ids), ('product_id', 'in', owned.product_id.ids),
+            ('location_ids', 'in', owned.location_id.ids)])
+        return scopes.filtered(lambda s: any((s.company_id.id, s.product_id.id, loc.id) in keys for loc in s.location_ids))
 
     def _update_available_quantity(self, product_id, location_id, quantity=False, reserved_quantity=False,
                                    lot_id=None, package_id=None, owner_id=None, in_date=None):
@@ -385,7 +389,8 @@ class Quant(models.Model):
         for value in values:
             location = self.env['stock.location'].browse(value.get('location_id'))
             keys.append((location.company_id.id, value.get('product_id'), location.id))
-            if value.get('reserved_quantity') and not permitted({'quant'}):
+            if (value.get('reserved_quantity') and not any(value.get(k) for k in ('owner_id', 'package_id', 'lot_id'))
+                    and not permitted({'quant'})):
                 scopes = self.env['gt.allocation.scope'].sudo().search([('state', '=', 'active'),
                     ('company_id', '=', location.company_id.id), ('product_id', '=', value.get('product_id')),
                     ('location_ids', 'in', location.ids)], limit=1)

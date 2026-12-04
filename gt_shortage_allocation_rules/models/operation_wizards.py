@@ -40,7 +40,8 @@ class ReleaseWizard(models.TransientModel):
     _name = 'gt.allocation.release.wizard'
     _description = 'Controlled Native Allocation Release'
 
-    batch_id = fields.Many2one('gt.allocation.batch', required=True, readonly=True)
+    batch_id = fields.Many2one('gt.allocation.batch', readonly=True)
+    hold_id = fields.Many2one('gt.allocation.hold', readonly=True)
     entitlement_id = fields.Many2one('gt.allocation.entitlement', domain="[('batch_id','=',batch_id)]")
     quantity = fields.Float(default=0)
     retire_missing = fields.Boolean(string='Retire missing authorization without changing native stock')
@@ -49,19 +50,28 @@ class ReleaseWizard(models.TransientModel):
     @api.model_create_multi
     def create(self, values):
         for value in values:
+            if value.get('hold_id'):
+                if value.get('batch_id') or value.get('entitlement_id'):
+                    raise ValidationError('Choose either a protected demand hold or a batch entitlement.')
+                hold = self.env['gt.allocation.hold'].browse(value['hold_id'])
+                hold.check_access('read')
+                hold.scope_id._manager()
+                continue
             batch = self.env['gt.allocation.batch'].browse(value.get('batch_id'))
             batch._authorize_workflow(manager=True)
             batch._require_state('applied')
         return super().create(values)
 
     def write(self, values):
-        if 'batch_id' in values:
+        if values.keys() & {'batch_id', 'hold_id'}:
             raise AccessError('The release batch cannot be changed.')
         return super().write(values)
 
     def action_confirm(self):
         self.ensure_one()
         self.check_access('write')
+        if self.hold_id:
+            return self._release_protected()
         batch = self.batch_id
         batch._authorize_workflow(manager=True)
         batch._execution_lock()
@@ -124,6 +134,55 @@ class ReleaseWizard(models.TransientModel):
                 new={'authorization': hold._authorization(), 'native_reserved': hold._reserved(),
                      'actual_native_release': actual, 'retired_authorization': quantity, 'entitlement_id': grant.id})
         return batch._notification('Verified native release completed.' if actual else 'Missing authorization retired. Native stock was unchanged.')
+
+    def _release_protected(self):
+        hold = self.hold_id
+        hold.check_access('read')
+        scope = hold.scope_id
+        scope._manager()
+        self.env['gt.allocation.stock.fence']._scope(scope)
+        self.env.invalidate_all()
+        hold = hold.sudo()
+        quantity, reason = self.quantity, reason_text(self.reason)
+        unit = scope.product_id.uom_id
+        if (self.retire_missing or not math.isfinite(quantity) or quantity <= 0 or
+                unit.compare(quantity, hold._protected_remaining()) > 0 or unit.compare(quantity, unit.round(quantity))):
+            raise ValidationError('Choose a positive native-precision quantity within protected coverage; resolve drift through reconciliation first.')
+        hold._assert_identity()
+        hold._native_consistency()
+        if hold.attention or unit.compare(hold._reserved(), hold._authorization()):
+            raise ValidationError('Reconcile current reservation coverage before releasing its protected portion.')
+        moves = hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        moves.with_env(self.env).check_access('write')
+        lines = moves.move_line_ids.sorted('id', reverse=True)
+        lines.with_env(self.env).check_access('write')
+        if any(lines.mapped('picked')) or any(moves.mapped('picked')):
+            raise ValidationError('Unpick through the native workflow before elective release.')
+        before = hold._reserved()
+        with self.env.cr.savepoint(), capability('release', holds=hold.ids, scopes=[scope.sudo()]):
+            remaining = quantity
+            for line in lines:
+                take = min(remaining, line.quantity_product_uom)
+                converted = unit._compute_quantity(take, line.uom_id, round=False)
+                if line.uom_id.compare(converted, line.uom_id.round(converted)):
+                    raise ValidationError('Exact release is not representable in reservation UoM.')
+                if take:
+                    line.write({'quantity': line.quantity-converted})
+                    remaining -= take
+                if unit.is_zero(remaining):
+                    break
+            actual = before-hold._reserved()
+            if unit.compare(actual, quantity):
+                raise ValidationError('Native protected release verification failed; no changes retained.')
+            hold._set({'protected_released': hold.protected_released+actual})
+            hold._native_consistency()
+            hold._reconcile(reason)
+            if hold.attention:
+                raise ValidationError('Protected release failed reconciliation; no changes retained.')
+            scope._audit('reservation_release', reason, {'native_reserved': before},
+                {'native_reserved': hold._reserved(), 'actual_native_release': actual, 'move_id': hold.root_move_id.id})
+        return dict(type='ir.actions.client', tag='display_notification', params=dict(
+            type='success', title='Protected reservation released', message='Exact native release verified. Released coverage cannot be reused.'))
 
 
 class NormalWizard(models.TransientModel):
