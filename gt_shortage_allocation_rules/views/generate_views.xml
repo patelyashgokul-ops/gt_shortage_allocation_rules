@@ -43,4 +43,24 @@
         <field name="view_mode">form</field><field name="target">new</field>
     </record>
     <menuitem id="menu_generate" name="Generate Allocation" parent="menu_allocation" action="action_generate" groups="group_user,group_manager" sequence="1"/>
+    <record id="view_batch_simulation_evidence" model="ir.ui.view">
+        <field name="name">allocation.batch.simulation.evidence</field><field name="model">gt.allocation.batch</field>
+        <field name="inherit_id" ref="view_batch_form"/>
+        <field name="arch" type="xml">
+            <field name="source_fingerprint" position="after">
+                <field name="algorithm_version"/><field name="location_scope_snapshot"/>
+                <field name="metrics_snapshot"/><field name="diagnostics_snapshot"/><field name="source_snapshot"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_line_simulation_reasons" model="ir.ui.view">
+        <field name="name">allocation.line.simulation.reasons</field><field name="model">gt.allocation.line</field>
+        <field name="inherit_id" ref="view_line_form"/>
+        <field name="arch" type="xml">
+            <field name="allocation_reason" position="after">
+                <field name="reason_codes"/><field name="initial_quota_qty"/>
+                <field name="redistributed_qty"/><field name="rounding_adjustment_qty"/>
+            </field>
+        </field>
+    </record>
 </odoo>

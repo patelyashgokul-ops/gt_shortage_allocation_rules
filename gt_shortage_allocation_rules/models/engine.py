@@ -29,7 +29,8 @@ class AllocationEngine(models.AbstractModel):
         if len(records) > 20000:
             raise ValidationError(_('Allocation scope exceeds 20,000 records; narrow the scope.'))
         result = self.env[model].browse(records.ids)
-        result.check_access('read')
+        if not result.has_access('read'):
+            raise AccessError(_('Full read access to the required allocation scope is required. Ask an administrator to review source permissions.'))
         return result
 
     def _policy(self, company, warehouse, product):
@@ -79,6 +80,9 @@ class AllocationEngine(models.AbstractModel):
         digits = self.env['decimal.precision'].precision_get('Product Unit')
         quantum = Decimal(10) ** -digits
         quotas = self._complete('gt.allocation.quota', [('policy_id', '=', policy.id), ('active', '=', True)])
+        quotas.partner_id.check_access('read')
+        if any(q.partner_id != q.partner_id.commercial_partner_id or (q.partner_id.company_id and q.partner_id.company_id != company) for q in quotas):
+            raise ValidationError(_('Quota customers must be commercial customers available to this company. Revise the policy.'))
         priorities = self._complete('gt.allocation.priority', [('company_id', '=', company.id)])
         default_priority = max(priorities.mapped('sequence') or [0]) + 1
         quants = self._complete('stock.quant', [('company_id', '=', company.id), ('product_id', '=', product.id), ('location_id', 'in', all_locations.ids)])
@@ -207,6 +211,8 @@ class AllocationEngine(models.AbstractModel):
 
     def _calculate(self, company, warehouse, product):
         self._authorize(company)
+        warehouse.check_access('read')
+        product.check_access('read')
         self.env.flush_all()
         baseline = self._committed_versions(company, warehouse, product)
         result = self._collect(company, warehouse, product)
@@ -241,7 +247,7 @@ class AllocationEngine(models.AbstractModel):
             ('res_company', SQL('id = %s', company.id)),
             ('product_product', SQL('id = %s', product.id)),
             ('product_template', SQL('id = %s', product.product_tmpl_id.id)),
-            ('product_category', SQL('id = %s', product.categ_id.id)),
+            ('product_category', SQL('id = %s', product.categ_id.id or 0)),
             ('stock_rule', SQL('company_id = %s OR company_id IS NULL', company.id)),
             ('decimal_precision', SQL('name = %s', 'Product Unit')),
             ('uom_uom', SQL('id = %s OR id IN (SELECT uom_id FROM stock_move WHERE company_id = %s AND product_id = %s)', product.uom_id.id, company.id, product.id)),

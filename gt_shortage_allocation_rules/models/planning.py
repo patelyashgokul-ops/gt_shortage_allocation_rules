@@ -116,7 +116,7 @@ class Batch(models.Model):
                 source_move_ids=[fields.Command.set([m['id'] for m in result['source']['moves']])],
                 source_quant_ids=[fields.Command.set([q[0] for q in result['source']['quants']])],
                 source_order_ids=[fields.Command.set(sorted({m['order'] for m in result['source']['moves'] if m['order']}))],
-                source_partner_ids=[fields.Command.set(sorted({m['partner'] for m in result['source']['moves'] if m['partner']}))]))
+                source_partner_ids=[fields.Command.set(sorted({m['partner'] for m in result['source']['moves'] if m['partner']} | set(result['quotas'])))]))
             vals = [self.env['gt.allocation.line']._snapshot_values(row, result, batch.id) for row in result['rows']]
             # Narrow elevation for immutable, server-generated lines only. All related
             # records were checked by the completeness gate; clients supply no values.
