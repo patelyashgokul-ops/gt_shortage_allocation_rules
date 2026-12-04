@@ -1,4 +1,5 @@
 # Copyright 2026 Golok Technology
+import math
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
@@ -95,6 +96,27 @@ class Line(models.Model):
     override_reason = fields.Text()
     state = fields.Selection(STATES, default='draft', required=True)
     _move_unique = models.Constraint('UNIQUE(batch_id, stock_move_id)', 'A move may appear only once per batch.')
+
+    @api.constrains('stock_move_id', 'batch_id', 'sale_order_id', 'sale_order_line_id', 'picking_id', 'commercial_partner_id', 'product_id', 'product_uom_id', 'outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
+    def _validate_snapshot(self):
+        quantities = ('outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
+        for rec in self:
+            batch, move = rec.batch_id, rec.stock_move_id
+            move.check_access('read')
+            if (move.company_id != batch.company_id or move.product_id != batch.product_id or rec.product_id != batch.product_id or rec.product_uom_id != batch.product_uom_id or rec.picking_id != move.picking_id or rec.sale_order_line_id != move.sale_line_id or not move.sale_line_id or rec.sale_order_id != move.sale_line_id.order_id or rec.commercial_partner_id != rec.sale_order_id.partner_id.commercial_partner_id):
+                raise ValidationError('Inconsistent allocation demand relationships.')
+            wh = batch.warehouse_id
+            if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or move.location_id != wh.lot_stock_id or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
+                raise ValidationError('Unsupported demand cannot be included.')
+            for name in quantities:
+                value = rec[name]
+                if not math.isfinite(value) or value < 0 or abs(value - rec.product_uom_id.round(value)) > 1e-8:
+                    raise ValidationError('Quantities must be finite, nonnegative and use product base UoM precision.')
+            if any(rec[x] > rec.eligible_unmet_demand_snapshot for x in ('proposed_qty', 'approved_qty', 'actual_reserved_qty')):
+                raise ValidationError('An allocation cannot exceed eligible unmet demand.')
+            for name in ('proposed_qty', 'approved_qty', 'actual_reserved_qty'):
+                if sum(batch.line_ids.mapped(name)) > batch.eligible_available_quantity_snapshot:
+                    raise ValidationError('Batch allocations cannot exceed its eligible pool.')
 
     @api.model_create_multi
     def create(self, vals_list):

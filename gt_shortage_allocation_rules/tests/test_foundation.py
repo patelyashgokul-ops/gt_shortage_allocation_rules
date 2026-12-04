@@ -86,7 +86,7 @@ class TestFoundation(TransactionCase):
         with self.assertRaises(AccessError): self.env['gt.allocation.line'].create({'actual_reserved_qty': 100})
 
     def test_stock_smoke(self):
-        move = self.env['stock.move'].create({'name': 'Unmanaged Smoke', 'product_id': self.product.id, 'product_uom_qty': 2, 'uom_id': self.product.uom_id.id, 'location_id': self.warehouse.lot_stock_id.id, 'location_dest_id': self.env.ref('stock.stock_location_customers').id})
+        move = self.env['stock.move'].create({'product_id': self.product.id, 'product_uom_qty': 2, 'uom_id': self.product.uom_id.id, 'location_id': self.warehouse.lot_stock_id.id, 'location_dest_id': self.env.ref('stock.stock_location_customers').id})
         self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 5)
         move._action_confirm()
         move._action_assign()

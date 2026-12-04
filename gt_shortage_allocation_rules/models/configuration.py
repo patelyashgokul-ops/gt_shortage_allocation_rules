@@ -167,16 +167,24 @@ class Quota(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
+            self._validate_raw_percentage(vals)
             self.env['gt.allocation.policy'].browse(vals['policy_id']).check_access('write')
         records = super().create(vals_list)
         records._lock_policies()
         return records
 
     def write(self, vals):
+        self._validate_raw_percentage(vals)
         self._lock_policies()
         result = super().write(vals)
         self._lock_policies()
         return result
+
+    def _validate_raw_percentage(self, vals):
+        if 'percentage' in vals:
+            value = vals['percentage']
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 100 or abs(value * 100 - round(value * 100)) > 1e-7:
+                raise ValidationError('Percentage must be finite, greater than zero, at most 100 and have two decimal places.')
 
     def unlink(self):
         self._lock_policies()
