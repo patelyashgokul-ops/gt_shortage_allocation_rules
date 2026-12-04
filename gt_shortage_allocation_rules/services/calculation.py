@@ -76,7 +76,7 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         raise ValueError('Duplicate move')
     ordered = sorted(customers.values(), key=customer_key)
     demand = sum((r['unmet'] for r in moves), Decimal(0))
-    budget = min(floor(pool, quantum), sum((c['demand'] for c in ordered), Decimal(0)))
+    budget = min(floor(pool, quantum), floor(demand, quantum))
 
     def priority_grants(remaining):
         for c in ordered:
