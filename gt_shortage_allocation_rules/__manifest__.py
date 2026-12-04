@@ -7,7 +7,7 @@
     'category': 'Inventory/Inventory',
     'depends': ['stock', 'sale_stock', 'mail'],
     'data': ['security/security.xml', 'security/ir.access.csv', 'views/allocation_views.xml', 'views/generate_views.xml', 'views/workflow_views.xml', 'views/execution_views.xml', 'views/reporting_views.xml', 'reports/allocation_reports.xml'],
-    'assets': {'web.assets_backend': ['gt_shortage_allocation_rules/static/src/dashboard.js', 'gt_shortage_allocation_rules/static/src/dashboard.xml', 'gt_shortage_allocation_rules/static/src/dashboard.scss']},
+    'assets': {'web.assets_backend': ['gt_shortage_allocation_rules/static/src/dashboard.js', 'gt_shortage_allocation_rules/static/src/dashboard.xml', 'gt_shortage_allocation_rules/static/src/dashboard.scss'], 'web.assets_unit_tests': ['gt_shortage_allocation_rules/static/tests/dashboard.test.js']},
     'installable': True,
     'application': True,
     'post_init_hook': 'post_init_hook',

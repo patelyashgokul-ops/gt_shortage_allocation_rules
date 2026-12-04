@@ -84,6 +84,28 @@ class TestReporting(AllocationCase):
             with self.subTest(filters=filters), self.assertRaises((AccessError, ValidationError)):
                 service.dashboard(filters)
 
+    def test_reporting_restricted_sources_never_partial_aggregate(self):
+        batch = self.proposal()
+        target = batch.source_quant_ids[0]
+        restriction = self.env['ir.access'].create({'name': 'Reporting completeness restriction',
+            'model_id': self.env['ir.model']._get_id('stock.quant'), 'operation': 'r', 'domain': repr([('id', '!=', target.id)])})
+        with self.assertRaises(AccessError):
+            self.report()
+        with self.assertRaises(AccessError):
+            self.env['gt.allocation.reporting'].with_user(self.manager).export_csv('customers', {'product_id': self.product.id})
+        with self.assertRaises(AccessError):
+            self.env['report.gt_shortage_allocation_rules.allocation_summary'].with_user(self.manager)._get_report_values(batch.ids)
+
+    def test_reporting_performance_view_read_only_and_unique(self):
+        batch = self.approved()
+        self.env.flush_all()
+        report = self.env['gt.allocation.performance.report'].with_user(self.auditor).search([('batch_id', '=', batch.id)])
+        self.assertEqual(len(report), 1)
+        self.assertEqual(report.approved_by, self.manager)
+        self.assertGreaterEqual(report.approval_hours, 0)
+        with self.assertRaises(AccessError):
+            report.write({'name': 'Forged report'})
+
     def test_reporting_company_filters_and_pdf_isolation(self):
         batch = self.proposal()
         other_company = self.make_company('Foreign report company')

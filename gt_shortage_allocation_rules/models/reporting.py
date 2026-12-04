@@ -3,6 +3,7 @@
 import csv
 import io
 import logging
+import re
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -33,7 +34,7 @@ def ratio(numerator, denominator):
 def csv_cell(value):
     # Keep numbers numeric, including negatives. Guard text after whitespace and
     # control characters too; CSV quoting alone does not stop spreadsheet formulas.
-    if isinstance(value, str) and value.lstrip(' \t\r\n\ufeff').startswith(('=', '+', '-', '@')):
+    if isinstance(value, str) and re.match(r'^[\s\x00-\x1f\ufeff]*[=+@-]', value):
         return "'" + value
     return value
 
@@ -377,13 +378,27 @@ class Reporting(models.AbstractModel):
             'history': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('state', _('State')), ('proposed', _('Simulation Activity Quantity')), ('approved', _('Approval Activity Quantity')), ('applied', _('Successful Execution Activity Quantity'))],
             'exceptions': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('UoM')), ('code', _('Code')), ('severity', _('Severity')), ('description', _('Description')), ('resolved', _('Resolved'))],
             'reconciliation': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('execution', _('Execution')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('applied', _('Historical Applied')), ('reserved', _('Current Managed Reservation')), ('delivered', _('Attributed Delivered')), ('released', _('Released Authorization')), ('cancelled', _('Cancelled Authorization')), ('remaining', _('Remaining Authorization')), ('status', _('Status'))],
+            'lines': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('order', _('Sales Order')), ('priority', _('Historical Priority')), ('quota', _('Historical Quota %')), ('proposed', _('Original Proposed Snapshot')), ('approved', _('Approved Snapshot')), ('applied', _('Verified Historical Applied Snapshot'))],
         }
         if dataset not in columns:
             raise ValidationError(_('Unsupported export dataset.'))
         data = self.dashboard(filters)
         if data['diagnostics'] and dataset in ('live', 'customers'):
             raise ValidationError(_('Resolve unavailable reporting scopes before exporting live data.'))
-        rows = data[dataset]
+        if dataset == 'lines':
+            values = self._filters(filters or {})
+            lines = self._complete('gt.allocation.line', [('batch_id', 'in', [row['id'] for row in data['history']])])
+            if values['customer_id']:
+                lines = lines.filtered(lambda line: line.commercial_partner_id == values['customer_id'])
+            if values['priority_id']:
+                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].name)
+            rows = [dict(company=line.company_id.display_name, warehouse=line.batch_id.warehouse_id.display_name,
+                reference=line.batch_id.name, customer=line.commercial_partner_id.display_name, product=line.product_id.display_name,
+                uom=line.product_uom_id.display_name, order=line.sale_order_id.name, priority=line.customer_priority_snapshot,
+                quota=line.quota_percentage_snapshot, proposed=line.proposed_qty, approved=line.approved_qty,
+                applied=line.actual_reserved_qty) for line in lines]
+        else:
+            rows = data[dataset]
         if len(rows) > LIMIT:
             raise ValidationError(_('Export is limited to 5,000 rows. Narrow the filters.'))
         output = io.StringIO(newline='')
