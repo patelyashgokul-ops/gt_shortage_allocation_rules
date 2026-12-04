@@ -45,3 +45,4 @@ access_approve_wizard,review approve_wizard,gt.allocation.approve.wizard,group_m
 access_reject_wizard,review reject_wizard,gt.allocation.reject.wizard,group_manager,crud,
 access_cancel_wizard,review cancel_wizard,gt.allocation.cancel.wizard,group_manager,crud,
 access_cancel_user,cancel own,gt.allocation.cancel.wizard,group_user,crud,
+access_apply_wizard,execution confirmation manager,gt.allocation.apply.wizard,group_manager,crud,
