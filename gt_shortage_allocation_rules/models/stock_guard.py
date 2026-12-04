@@ -11,6 +11,11 @@ def fence_moves(moves):
     moves.env['gt.allocation.stock.fence']._moves(moves)
 
 
+def managed_actor(env, holds):
+    if holds and env.user.has_group('gt_shortage_allocation_rules.group_auditor') and not env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+        raise AccessError('Allocation Auditors have read-only access to managed stock operations.')
+
+
 def stale_approvals(moves):
     """Native mutation already owns its pool fences; retain historical approval."""
     if not moves:
@@ -103,6 +108,7 @@ class Move(models.Model):
         if any(name.startswith('gt_allocation_') for name in values) and not permitted({'enroll', 'done'}):
             raise AccessError('Managed stock lineage is server controlled.')
         holds = self._gt_holds()
+        managed_actor(self.env, holds)
         if holds:
             if 'state' in values and values['state'] in ('done', 'cancel', 'draft') and not all(
                     permitted({'done', 'cancel'}, hold.id) for hold in holds):
@@ -199,6 +205,7 @@ class Move(models.Model):
     def _action_assign(self, force_qty=False):
         fence_moves(self)
         self._gt_enroll_new()
+        managed_actor(self.env, self._gt_holds())
         # The native selector/removal strategy remains responsible for physical
         # stock. The lower quantity API caps managed requests per authorization.
         return super()._action_assign(force_qty=force_qty)
@@ -227,6 +234,7 @@ class Move(models.Model):
         self.check_access('write')
         fence_moves(self)
         holds = self._gt_holds()
+        managed_actor(self.env, holds)
         holds._assert_limit()
         holds._native_consistency()
         pending = {}
@@ -277,6 +285,7 @@ class MoveLine(models.Model):
         moves = self.env['stock.move'].browse([v['move_id'] for v in values if v.get('move_id')])
         fence_moves(moves)
         moves._gt_enroll_new()
+        managed_actor(self.env, moves._gt_holds())
         with self.env.cr.savepoint(), capability('quant', holds=moves._gt_holds().ids, scopes=moves._gt_holds().scope_id):
             records = super().create(values)
             holds = records._gt_holds()
@@ -293,6 +302,7 @@ class MoveLine(models.Model):
     def write(self, values):
         fence_moves(self.move_id)
         holds = self._gt_holds()
+        managed_actor(self.env, holds)
         if values.get('move_id'):
             destination = self.env['stock.move'].browse(values['move_id']).sudo().gt_allocation_hold_id
             if destination and not permitted({'done', 'enroll'}, destination.id):
