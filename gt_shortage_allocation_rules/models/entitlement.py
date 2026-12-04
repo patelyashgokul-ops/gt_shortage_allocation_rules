@@ -213,6 +213,8 @@ class Hold(models.Model):
             if (move.company_id != self.company_id or move.product_id != self.product_id or move.sale_line_id != self.sale_line_id or
                 order.company_id != self.company_id or order.warehouse_id != scope.warehouse_id or order.state != 'sale' or
                 order.partner_id.commercial_partner_id != self.commercial_partner_id or move.location_id != scope.warehouse_id.lot_stock_id or
+                move.picking_id.company_id != self.company_id or move.picking_id.partner_id.commercial_partner_id != self.commercial_partner_id or
+                move.sale_line_id.product_id != self.product_id or
                 move.location_dest_id.usage != 'customer' or move.picking_type_id != scope.warehouse_id.out_type_id or
                 move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.origin_returned_move_id or
                 move.restrict_partner_id or move.picking_id.owner_id or move.is_scrap):
