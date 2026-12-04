@@ -80,6 +80,8 @@ class Batch(models.Model):
 
     def _request_execution(self, expected_revision, expected_fingerprint):
         self._authorize_workflow(manager=True)
+        if not self.managed_scope_id:
+            self.env['gt.allocation.stock.fence']._configuration([self.company_id.id], exclusive=True)
         self._execution_lock()
         if expected_revision != self.approval_review_revision or expected_fingerprint != self.approval_fingerprint:
             raise ValidationError('Approval changed. Reopen the execution confirmation.')

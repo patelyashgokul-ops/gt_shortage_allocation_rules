@@ -96,7 +96,7 @@ class Move(models.Model):
         if native_quantity and any(m.state == 'done' for m in self if m.gt_allocation_hold_id):
             raise ValidationError('Completed managed delivery evidence is immutable. Use a native return.')
         kind = 'prepare' if 'quantity' in values else ('demand' if native_quantity else 'mutation')
-        with capability(kind, holds=holds.ids, scopes=holds.scope_id):
+        with self.env.cr.savepoint(), capability(kind, holds=holds.ids, scopes=holds.scope_id):
             result = super().write(values)
             self._gt_enroll_new()
             if holds and native_quantity:
@@ -114,7 +114,7 @@ class Move(models.Model):
                 holds._native_consistency()
                 for hold in holds:
                     hold._set({'last_native_reserved': hold._reserved()})
-            if identities.intersection(values) if holds else False:
+            if holds and identities.intersection(values):
                 stale_approvals(self)
             return result
 
@@ -157,7 +157,7 @@ class Move(models.Model):
             need = min(need, remaining)
             if need <= 0:
                 return 0
-            with capability('assignment', holds=[hold.id], scopes=[hold.scope_id]):
+            with self.env.cr.savepoint(), capability('assignment', holds=[hold.id], scopes=[hold.scope_id]):
                 result = super()._update_reserved_quantity(need, location_id, lot_id, package_id, owner_id, strict)
                 hold._assert_limit()
                 hold._native_consistency()
@@ -182,7 +182,7 @@ class Move(models.Model):
         self.check_access('write')
         fence_moves(self)
         holds = self._gt_holds()
-        with capability('cancel', holds=holds.ids, scopes=holds.scope_id):
+        with self.env.cr.savepoint(), capability('cancel', holds=holds.ids, scopes=holds.scope_id):
             result = super()._action_cancel()
             for hold in holds:
                 unused = max(0, hold._authorization()-hold._outstanding())
@@ -206,7 +206,7 @@ class Move(models.Model):
             if quantity > sum(move.move_line_ids.mapped('quantity_product_uom'))+1e-8:
                 raise ValidationError('UNAUTHORIZED_DELIVERY: actual native reserved quantity is required.')
             pending[move.id] = quantity
-        with capability('done', holds=holds.ids, scopes=holds.scope_id):
+        with self.env.cr.savepoint(), capability('done', holds=holds.ids, scopes=holds.scope_id):
             result = super()._action_done(cancel_backorder=cancel_backorder)
             for move in result.filtered('gt_allocation_hold_id'):
                 actual = sum(move.move_line_ids.mapped('quantity_product_uom'))
@@ -240,7 +240,7 @@ class MoveLine(models.Model):
         self.check_access('create')
         moves = self.env['stock.move'].browse([v['move_id'] for v in values if v.get('move_id')])
         fence_moves(moves)
-        with capability('quant', holds=moves._gt_holds().ids, scopes=moves._gt_holds().scope_id):
+        with self.env.cr.savepoint(), capability('quant', holds=moves._gt_holds().ids, scopes=moves._gt_holds().scope_id):
             records = super().create(values)
             holds = records._gt_holds()
             holds._assert_limit()
@@ -261,7 +261,7 @@ class MoveLine(models.Model):
             if 'quantity' in values and any(values['quantity'] < line.quantity for line in self) and not all(
                     permitted({'prepare', 'release', 'cancel', 'demand', 'done', 'assignment', 'execute', 'probe'}, h.id) for h in holds):
                 raise ValidationError('Prepare a native partial quantity on the move, or request manager controlled release.')
-        with capability('quant', holds=holds.ids, scopes=holds.scope_id):
+        with self.env.cr.savepoint(), capability('quant', holds=holds.ids, scopes=holds.scope_id):
             result = super().write(values)
             if holds and not all(permitted({'done', 'cancel', 'demand'}, h.id) for h in holds):
                 holds._assert_limit()
@@ -369,6 +369,15 @@ class SaleOrder(models.Model):
 
 class Picking(models.Model):
     _inherit = 'stock.picking'
+
+    def action_assign(self):
+        result = super().action_assign()
+        holds = self.move_ids._gt_holds()
+        if any(h._outstanding() > h._authorization()+1e-8 for h in holds):
+            return dict(type='ir.actions.client', tag='display_notification', params=dict(
+                title='Allocation authorization limit', type='warning', sticky=True,
+                message='Available stock was reserved only within active allocation coverage. Additional demand requires a new approved allocation or manager normal-stock release.'))
+        return result
 
     def write(self, values):
         fence_moves(self.move_ids)

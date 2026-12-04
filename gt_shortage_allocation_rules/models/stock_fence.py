@@ -161,8 +161,12 @@ class Fence(models.AbstractModel):
     def _configuration(self, companies=None, exclusive=False):
         companies = sorted(set(companies or self.env['res.company'].sudo().search([]).ids))
         if companies:
-            self.env.cr.execute(SQL('SELECT company_id FROM gt051_config_epoch WHERE company_id IN %s '
-                                    'ORDER BY company_id %s', tuple(companies), SQL('FOR UPDATE' if exclusive else 'FOR SHARE')))
+            if exclusive:
+                for company in companies:
+                    self.env.cr.execute('UPDATE gt051_config_epoch SET version=version+1 WHERE company_id=%s', [company])
+            else:
+                self.env.cr.execute(SQL('SELECT company_id FROM gt051_config_epoch WHERE company_id IN %s '
+                                        'ORDER BY company_id FOR SHARE', tuple(companies)))
 
     def _keys(self, keys):
         keys = sorted({tuple(key) for key in keys if all(key)})
