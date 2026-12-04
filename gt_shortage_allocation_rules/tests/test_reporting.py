@@ -136,6 +136,7 @@ class TestReporting(AllocationCase):
     def test_reporting_no_mixed_product_quantity_totals(self):
         self.proposal()
         product = self.make_product('Second reporting product')
+        product.uom_id = self.env.ref('uom.product_uom_kgm')
         category = self.env['product.category'].create({'name': 'Isolated reporting categories'})
         (self.product | product).categ_id = category
         policy = self.make_policy(self.warehouse, product, code='RPT2')
@@ -255,6 +256,13 @@ class TestReporting(AllocationCase):
 
     def test_reporting_500_move_performance(self):
         customers = self.env['res.partner'].create([{'name': 'Reporting Scale %s' % i} for i in range(100)])
+        category = self.env['product.category'].create({'name': 'Representative reporting scope'})
+        self.product.categ_id = category
+        priorities = self.env['gt.allocation.priority'].search([('company_id', '=', self.env.company.id)], order='sequence', limit=4)
+        for index, partner in enumerate(customers):
+            self.assign_priority(partner, priorities[index % len(priorities)])
+        for partner, percent in zip(customers[:4], [50, 30, 15, 5]):
+            self.make_quota(self.policy, partner, percent)
         orders = self.env['sale.order'].create([{'partner_id': partner.id, 'warehouse_id': self.warehouse.id,
             'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 10}) for _ in range(2+j)]}
             for partner in customers for j in range(2)])
@@ -265,10 +273,47 @@ class TestReporting(AllocationCase):
         moves[:20]._action_assign(force_qty=5)
         self.policy.action_enable()
         self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
-        metrics = dict(customers=100, orders=200, moves=500, protected_moves=20)
+        secondary = self.make_warehouse(self.env.company, 'RPS2')
+        secondary.out_type_id.reservation_method = 'manual'
+        bulk = self.make_product('Representative kilograms')
+        bulk.write({'uom_id': self.env.ref('uom.product_uom_kgm').id, 'categ_id': category.id})
+        secondary_policy = self.make_policy(secondary, bulk, code='RPS2', strategy='proportional')
+        self.stock_fixture(secondary, bulk, 60)
+        secondary_orders = self.make_sale(secondary, customers[0], bulk, 100) | self.make_sale(secondary, customers[1], bulk, 100)
+        secondary_policy.action_enable()
+        def cycle():
+            allocation = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, secondary, bulk)
+            allocation.action_submit()
+            self.wizard(allocation, 'approve').action_confirm()
+            self.apply(allocation)
+            return allocation
+        applied = cycle()
+        move = applied.line_ids[0].stock_move_id
+        self.deliver(move, 10)
+        move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))._action_assign()
+        self.stock_fixture(secondary, bulk, 10)
+        second_cycle = cycle()
+        # Exact coherent native deficit fixture, then actual controlled detection.
+        native_line = second_cycle.line_ids.stock_move_id.move_line_ids.filtered(lambda line: line.quantity >= 1)[:1]
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=quantity-1, quantity_product_uom=quantity_product_uom-1 WHERE id=%s', [native_line.id])
+        self.env.cr.execute('UPDATE stock_move SET quantity=quantity-1 WHERE id=%s', [native_line.move_id.id])
+        self.env.cr.execute('UPDATE stock_quant SET reserved_quantity=reserved_quantity-1 WHERE product_id=%s AND location_id=%s', [bulk.id, native_line.location_id.id])
+        self.env.invalidate_all()
+        second_cycle.action_reconcile()
+        self.assertTrue(second_cycle.entitlement_ids.hold_id.filtered(lambda hold: hold.attention))
+        # Independent product proposals provide simulated/submitted/unapplied
+        # approval states without reserving the main benchmark stock repeatedly.
+        submitted = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        submitted.action_submit()
+        approved = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        approved.action_submit()
+        self.wizard(approved, 'approve').action_confirm()
+        metrics = dict(customers=100, orders=202, moves=len(moves | applied.entitlement_ids.hold_id.move_ids),
+            protected_moves=20, warehouses=2, products=2, uoms=['units', 'kilograms'], applied_cycles=2, backorders=1, drift_cases=1)
         service = self.env['gt.allocation.reporting'].with_user(self.manager)
-        for name, operation in [('dashboard_initial', lambda: service.dashboard({'product_id': self.product.id})),
-                                ('dashboard_refresh', lambda: service.dashboard({'product_id': self.product.id})),
+        for name, operation in [('dashboard_initial', lambda: service.dashboard({'category_id': category.id})),
+                                ('dashboard_refresh', lambda: service.dashboard({'category_id': category.id})),
                                 ('customer_filter', lambda: service.dashboard({'product_id': self.product.id, 'customer_id': customers[0].id})),
                                 ('csv', lambda: service.export_csv('customers', {'product_id': self.product.id}))]:
             self.env.flush_all()
