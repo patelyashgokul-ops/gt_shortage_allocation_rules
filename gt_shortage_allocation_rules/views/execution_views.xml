@@ -43,4 +43,14 @@
     </group><div>This operation is permitted only when current stock covers all supported unmet demand. Stock changes or an outstanding shortage approval block the complete release.</div>
       <footer><button name="action_confirm" type="object" string="Authorize and Reserve All Unmet Demand" class="btn-primary"/><button string="Cancel" special="cancel"/></footer></form></field>
   </record>
+  <record id="view_picking_allocation_information" model="ir.ui.view">
+    <field name="name">stock.picking.allocation.information</field><field name="model">stock.picking</field>
+    <field name="inherit_id" ref="stock.view_picking_form"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='move_ids']/list" position="inside">
+      <field name="gt_allocation_protected" optional="hide"/>
+      <field name="gt_allocation_authorized" optional="hide"/>
+      <field name="gt_allocation_pending" optional="hide"/>
+      <field name="gt_allocation_reason" optional="hide"/>
+    </xpath></field>
+  </record>
 </odoo>

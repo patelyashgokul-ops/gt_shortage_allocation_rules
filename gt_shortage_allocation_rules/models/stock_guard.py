@@ -47,12 +47,13 @@ class Move(models.Model):
 
     def _gt_enroll_new(self):
         for move in self:
-            if move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer' or move.origin_returned_move_id:
+            if (move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer' or
+                    move.origin_returned_move_id or move.procure_method != 'make_to_stock'):
                 continue
             scopes = self.env['gt.allocation.scope'].sudo().search([
                 ('state', '=', 'active'), ('company_id', '=', move.company_id.id), ('product_id', '=', move.product_id.id),
-                ('warehouse_id', '=', move.sale_line_id.order_id.warehouse_id.id)], limit=1)
-            if scopes and move.procure_method == 'make_to_stock' and move.picking_type_id == scopes.warehouse_id.out_type_id:
+                ('warehouse_id.out_type_id', '=', move.picking_type_id.id)], limit=1)
+            if scopes:
                 # A new move never acquires a later reservation as baseline.
                 self.env['gt.allocation.hold']._enroll(scopes, move, baseline=0)
 
