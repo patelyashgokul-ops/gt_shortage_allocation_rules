@@ -576,6 +576,33 @@ class TestOperations(AllocationCase):
         self.assertEqual(first.actual_reserved_quantity+second.actual_reserved_quantity, 70)
         self.assertEqual(first.entitlement_ids.remaining_qty+second.entitlement_ids.remaining_qty, 20)
 
+    def test_operations_existing_authorization_not_double_granted(self):
+        first, move = self.single()
+        self.apply(first)
+        move.write({'quantity': 40})
+        second = first._save_simulation(first.company_id, first.warehouse_id, first.product_id)
+        second.action_submit()
+        self.wizard(second, 'approve').action_confirm()
+        self.apply(second)
+        self.assertEqual(second.state, 'approved')
+        self.assertEqual(second.actual_reserved_quantity, 0)
+        self.assertFalse(second.entitlement_ids)
+        self.assertEqual(move.quantity, 40)
+        self.assertEqual(first.entitlement_ids.remaining_qty, 60)
+        release = self.wizard(first, 'controlled_release')
+        release.write(dict(entitlement_id=first.entitlement_ids.id, quantity=20, retire_missing=True,
+            reason='Manager explicitly retires unreserved coverage from the unfinished native preparation before a new allocation.'))
+        release.action_confirm()
+        self.assertEqual(move.quantity, 40)
+        self.assertEqual(first.entitlement_ids.released_qty, 20)
+        self.apply(second)
+        self.assertEqual(second.state, 'applied')
+        self.assertEqual(second.actual_reserved_quantity, 20)
+        self.assertEqual(move.quantity, 60)
+        self.assertEqual(first.current_managed_reserved, 40)
+        self.assertEqual(second.current_managed_reserved, 20)
+        self.assertEqual(move.gt_allocation_hold_id._authorization(), 60)
+
     def test_operations_unsupported_manual_split_merge(self):
         batch, move = self.single()
         self.apply(batch)

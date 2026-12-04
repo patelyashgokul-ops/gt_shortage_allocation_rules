@@ -109,7 +109,7 @@ class ReleaseWizard(models.TransientModel):
         with self.env.cr.savepoint(), capability('release', holds=[hold.id], scopes=[hold.scope_id]):
             if self.retire_missing:
                 missing = max(0, authorized-reserved)
-                if not hold.attention or batch.product_id.uom_id.compare(quantity, missing) > 0:
+                if batch.product_id.uom_id.compare(quantity, missing) > 0:
                     raise ValidationError('Retire no more than the measured missing authorization after manager reconciliation.')
                 hold._retire(quantity, reason+' Missing authorization retired; no native stock quantity changed.', grant=grant)
                 actual = 0
