@@ -1,0 +1,332 @@
+# Copyright 2026 Golok Technology
+"""Authorized, bounded, read-only presentation of the existing stock engine."""
+import csv
+import io
+import logging
+from collections import Counter, defaultdict
+from datetime import timedelta
+
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+from .planning import STATES
+
+_logger = logging.getLogger(__name__)
+PREFIX = 'gt_shortage_allocation_rules.'
+LIMIT = 5000
+
+
+class ReportingEngine(models.AbstractModel):
+    _name = 'gt.allocation.reporting.engine'
+    _inherit = 'gt.allocation.engine'
+    _description = 'Read Only Reporting Source Adapter'
+
+    def _authorize(self, company):
+        # Separate adapter: auditors can READ sources, never simulate/save.
+        self.env['gt.allocation.reporting']._authorize(company)
+
+
+def ratio(numerator, denominator):
+    return float(numerator / denominator * 100) if denominator else None
+
+
+def csv_cell(value):
+    # Keep numbers numeric, including negatives. Guard text after whitespace and
+    # control characters too; CSV quoting alone does not stop spreadsheet formulas.
+    if isinstance(value, str) and value.lstrip(' \t\r\n\ufeff').startswith(('=', '+', '-', '@')):
+        return "'" + value
+    return value
+
+
+class Reporting(models.AbstractModel):
+    _name = 'gt.allocation.reporting'
+    _description = 'Shortage Allocation Reporting Service'
+
+    def _authorize(self, company=None):
+        user = self.env.user
+        if not user.active or user.share or not any(user.has_group(PREFIX + role) for role in ('group_user', 'group_manager', 'group_auditor')):
+            raise AccessError(_('Allocation reporting requires an Allocation User, Manager or Auditor.'))
+        if company and (company not in user.company_ids or company not in self.env.companies):
+            raise AccessError(_('Select an authorized active company.'))
+
+    def _filters(self, filters):
+        self._authorize()
+        allowed = {'company_id', 'warehouse_id', 'product_id', 'category_id', 'customer_id', 'priority_id', 'strategy', 'state', 'date_from', 'date_to'}
+        if not isinstance(filters, dict) or set(filters) - allowed:
+            raise ValidationError(_('Unsupported reporting filters.'))
+        values = dict(filters)
+        for key, model in [('company_id', 'res.company'), ('warehouse_id', 'stock.warehouse'),
+                           ('product_id', 'product.product'), ('category_id', 'product.category'),
+                           ('customer_id', 'res.partner'), ('priority_id', 'gt.allocation.priority')]:
+            value = values.get(key)
+            if value is not None and value is not False:
+                if type(value) is not int or value <= 0:
+                    raise ValidationError(_('Reporting record filters require positive integer IDs.'))
+                record = self.env[model].browse(value).exists()
+                if not record or not record.has_access('read'):
+                    raise AccessError(_('The selected reporting scope is unavailable.'))
+                values[key] = record
+            else:
+                values[key] = self.env[model]
+        company = values['company_id'] or self.env.company
+        self._authorize(company)
+        values['company_id'] = company
+        for key in ('warehouse_id', 'product_id', 'customer_id', 'priority_id'):
+            record = values[key]
+            if record and record.company_id and record.company_id != company:
+                raise AccessError(_('The selected record belongs to another company.'))
+        if values['customer_id']:
+            values['customer_id'] = values['customer_id'].commercial_partner_id
+            values['customer_id'].check_access('read')
+        for key, selections in [('strategy', ('priority', 'quota', 'proportional')), ('state', tuple(s[0] for s in STATES))]:
+            if values.get(key) and values[key] not in selections:
+                raise ValidationError(_('Invalid strategy or workflow state.'))
+        today = fields.Date.context_today(self)
+        for key, default in [('date_from', today-timedelta(days=30)), ('date_to', today)]:
+            try:
+                raw = values.get(key)
+                if raw and (not isinstance(raw, str) or len(raw) != 10):
+                    raise ValueError()
+                values[key] = fields.Date.to_date(raw) if raw else default
+            except (TypeError, ValueError):
+                raise ValidationError(_('Enter reporting dates in YYYY-MM-DD format.')) from None
+        if not values['date_from'] or not values['date_to'] or not 0 <= (values['date_to']-values['date_from']).days <= 366:
+            raise ValidationError(_('Select a historical period of at most 366 days, with the start before the end.'))
+        return values
+
+    def _complete(self, model, domain, limit=LIMIT):
+        # Existing engine discovers identities only with elevation, then checks
+        # ALL of them under caller access before any values are disclosed.
+        rows = self.env['gt.allocation.reporting.engine']._complete(model, domain)
+        if len(rows) > limit:
+            raise ValidationError(_('Reporting exceeds its record limit. Select a product, warehouse or narrower date range.'))
+        return rows
+
+    def _domain(self, values):
+        domain = [('company_id', '=', values['company_id'].id)]
+        for key in ('warehouse_id', 'product_id'):
+            if values[key]:
+                domain.append((key, '=', values[key].id))
+        if values['category_id']:
+            domain.append(('product_id.categ_id', 'child_of', values['category_id'].id))
+        return domain
+
+    def _history(self, values):
+        domain = self._domain(values)
+        if values.get('state'):
+            domain.append(('state', '=', values['state']))
+        if values.get('strategy'):
+            domain.append(('strategy_snapshot', '=', values['strategy']))
+        # Calendar dates interpreted in requesting user's timezone by native helper.
+        import pytz
+        from datetime import datetime, time
+        tz = pytz.timezone(self.env.user.tz or 'UTC')
+        start = tz.localize(datetime.combine(values['date_from'], time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
+        end = tz.localize(datetime.combine(values['date_to']+timedelta(days=1), time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
+        dated = ['|'] * 4
+        for field in ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at'):
+            dated += ['&', (field, '>=', start), (field, '<', end)]
+        batches = self._complete('gt.allocation.batch', domain + dated)
+        result, trend = [], defaultdict(Counter)
+        for batch in batches:
+            lines = batch.line_ids
+            lines.check_access('read')
+            if values['customer_id']:
+                lines = lines.filtered(lambda line: line.commercial_partner_id == values['customer_id'])
+            if values['priority_id']:
+                # Historical sequence snapshot is intentional, not current assignment.
+                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].sequence)
+            if not lines:
+                continue
+            activity = {key: bool(batch[key] and start <= batch[key] < end) for key in
+                        ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at')}
+            verified = batch.execution_status in ('applied', 'attention', 'closed') and bool(batch.execution_reference)
+            for field, label in [('submitted_at', 'submitted'), ('approved_at', 'approved'), ('applied_at', 'applied'), ('stale_at', 'stale')]:
+                if activity[field] and (field != 'applied_at' or verified):
+                    date = fields.Datetime.context_timestamp(self, batch[field]).date().isoformat()
+                    trend[date][label] += 1
+            result.append(dict(id=batch.id, reference=batch.name, company=batch.company_id.display_name,
+                warehouse=batch.warehouse_id.display_name, product=batch.product_id.display_name,
+                product_id=batch.product_id.id, uom=batch.product_uom_id.display_name, uom_id=batch.product_uom_id.id,
+                policy=batch.policy_id.display_name, revision=batch.policy_revision_snapshot, strategy=batch.strategy_snapshot,
+                state=batch.state, requested_by=batch.requested_by.display_name, approved_by=batch.approved_by.display_name,
+                applied_by=batch.applied_by.display_name, simulation_at=str(batch.allocation_timestamp or ''),
+                approved_at=str(batch.approved_at or ''), applied_at=str(batch.applied_at or ''),
+                proposed=sum(lines.mapped('proposed_qty')) if activity['allocation_timestamp'] else 0,
+                reviewed=sum(lines.mapped('reviewed_qty')),
+                approved=sum(lines.mapped('approved_qty')) if activity['approved_at'] else 0,
+                applied=sum(lines.mapped('actual_reserved_qty')) if activity['applied_at'] and verified else 0,
+                execution_approved=sum(lines.mapped('approved_qty')) if activity['applied_at'] and verified else 0,
+                unapplied_approval=batch.state == 'approved',
+                overridden_lines=len(lines.filtered(lambda line: line.override_reason)),
+                approved_activity=activity['approved_at'],
+                approval_hours=(batch.approved_at-batch.submitted_at).total_seconds()/3600 if batch.approved_at and batch.submitted_at else None,
+                execution_hours=(batch.applied_at-batch.approved_at).total_seconds()/3600 if verified and batch.applied_at and batch.approved_at else None))
+        return result, [dict(date=day, **counts) for day, counts in sorted(trend.items())]
+
+    def _live(self, values):
+        scopes = self._complete('gt.allocation.scope', self._domain(values) + [('state', '=', 'active')], 100)
+        summaries, customers, pending, diagnostics = [], [], [], []
+        seen_moves, seen_locations = set(), set()
+        for scope in scopes:
+            warehouse, product = scope.warehouse_id, scope.product_id
+            # Strategy applies to scope selection; customer/priority only to customer
+            # analysis, never to the physical pool or full-scope shortage.
+            if values.get('strategy') and scope.policy_id.strategy != values['strategy']:
+                continue
+            try:
+                calculation = self.env['gt.allocation.reporting.engine'].with_company(values['company_id'])._collect(values['company_id'], warehouse, product)
+                locations = {(product.id, location) for location in calculation['locations']}
+                move_ids = {row['id'] if 'id' in row else row['move'] for row in calculation['rows']}
+                if locations & seen_locations or move_ids & seen_moves:
+                    raise ValidationError(_('Overlapping stock or demand scope requires review.'))
+                seen_locations |= locations
+                seen_moves |= move_ids
+                native_moves = self.env['stock.move'].browse(list(move_ids))
+                holds = native_moves.gt_allocation_hold_id
+                holds.check_access('read')
+                self._complete('stock.move', [('gt_allocation_hold_id', 'in', holds.ids)])
+                grants = self._complete('gt.allocation.entitlement', [('hold_id', 'in', holds.ids)])
+                protected = {hold.id: min(hold._reserved(), hold._protected_remaining()) for hold in holds}
+                row = dict(id=scope.id, company=values['company_id'].display_name, warehouse=warehouse.display_name,
+                    warehouse_id=warehouse.id, product=product.display_name, product_id=product.id,
+                    reference=product.default_code or '', category=product.categ_id.display_name,
+                    uom=product.uom_id.display_name, uom_id=product.uom_id.id, policy=calculation['policy'].display_name,
+                    revision=calculation['policy'].revision, strategy=calculation['policy'].strategy,
+                    physical=float(calculation['physical']), pool_reservations=float(calculation['protected']),
+                    available=float(calculation['pool']), outstanding=float(calculation['outstanding']),
+                    reserved=float(calculation['reserved']), pending=float(calculation['unmet']), shortage=float(calculation['shortage']),
+                    coverage=ratio(calculation['reserved'], calculation['outstanding']),
+                    customers=len(calculation['customers']), orders=len({r['order'] for r in calculation['rows']}),
+                    earliest=min((r['scheduled'] for r in calculation['rows'] if r['scheduled']), default=''),
+                    protected=sum(protected.values()), move_ids=sorted(move_ids))
+                summaries.append(row)
+                by_customer = {c['partner']: c for c in calculation['customers']}
+                for partner_id, customer in by_customer.items():
+                    partner = self.env['res.partner'].browse(partner_id)
+                    if values['customer_id'] and partner != values['customer_id']:
+                        continue
+                    if values['priority_id'] and partner.with_company(values['company_id']).allocation_priority_id != values['priority_id']:
+                        continue
+                    moves = native_moves.filtered(lambda m: m.sale_line_id.order_id.partner_id.commercial_partner_id == partner)
+                    own_holds = moves.gt_allocation_hold_id
+                    own_grants = grants.filtered(lambda g: g.hold_id in own_holds)
+                    protected_qty = sum(protected.get(h.id, 0) for h in own_holds)
+                    # Before enrollment, native reservation is protected coverage.
+                    protected_qty += sum(float(r['reserved']) for r in customer['rows'] if not self.env['stock.move'].browse(r['move']).gt_allocation_hold_id)
+                    customers.append(dict(id=f'{scope.id}:{partner_id}', scope_id=scope.id, customer_id=partner_id,
+                        customer=partner.display_name, company=row['company'], warehouse=row['warehouse'], product=row['product'],
+                        product_id=product.id, uom=row['uom'], priority=customer['priority_name'], quota=float(customer['quota']),
+                        outstanding=float(customer['outstanding']), reserved=float(customer['reserved']),
+                        protected=protected_qty, managed=max(0, float(customer['reserved'])-protected_qty),
+                        pending=float(customer['unmet']), coverage=ratio(customer['reserved'], customer['outstanding']),
+                        orders=customer['order_count'], earliest=customer['scheduled'] or '',
+                        batches=', '.join(own_grants.batch_id.mapped('name')), delivered=sum(own_grants.mapped('consumed_qty')),
+                        move_ids=moves.ids, order_ids=moves.sale_line_id.order_id.ids, picking_ids=moves.picking_id.ids))
+                    for source in customer['rows']:
+                        move = self.env['stock.move'].browse(source['move'])
+                        scheduled = move.picking_id.scheduled_date
+                        pending.append(dict(id=move.id, company=row['company'], warehouse=row['warehouse'], product=row['product'],
+                            uom=row['uom'], customer=partner.display_name, priority=customer['priority_name'],
+                            order=move.sale_line_id.order_id.name, picking=move.picking_id.name,
+                            scheduled=str(scheduled or ''), overdue=bool(scheduled and scheduled < fields.Datetime.now()),
+                            outstanding=float(source['outstanding']), reserved=float(source['reserved']), pending=float(source['unmet']),
+                            hold=bool(move.gt_allocation_hold_id), reason=move.gt_allocation_hold_id.attention or ''))
+            except AccessError:
+                diagnostics.append(dict(scope_id=scope.id, product=product.display_name,
+                    reason=_('Unavailable: full native stock, sales and allocation source access is required.')))
+            except ValidationError as exc:
+                diagnostics.append(dict(scope_id=scope.id, product=product.display_name, reason=str(exc)))
+        if len(pending) > LIMIT:
+            raise ValidationError(_('Pending demand exceeds 5,000 rows; select a product or warehouse.'))
+        return summaries, customers, pending, diagnostics
+
+    @api.model
+    def dashboard(self, filters=None):
+        values = self._filters(filters or {})
+        service = self.with_company(values['company_id'])
+        live, customers, pending, diagnostics = service._live(values)
+        history, trend = service._history(values)
+        domain = service._domain(values)
+        batches = service._complete('gt.allocation.batch', domain)
+        if values.get('strategy'):
+            batches = batches.filtered(lambda b: b.strategy_snapshot == values['strategy'])
+        if values.get('state'):
+            batches = batches.filtered(lambda b: b.state == values['state'])
+        exceptions = service._complete('gt.allocation.exception', [('batch_id', 'in', batches.ids)])
+        queue_definitions = [
+            ('submitted', _('Awaiting Manager Approval'), _('Review the proposal and approve or reject.')),
+            ('approved', _('Approved but Not Applied'), _('Open the batch and confirm controlled Apply.')),
+            ('stale', _('Stale Allocation Proposals'), _('Generate a replacement simulation.'))]
+        queues = []
+        for state, label, advice in queue_definitions:
+            records = batches.filtered(lambda b: b.state == state)
+            oldest = min(records.mapped('allocation_timestamp'), default=False)
+            queues.append(dict(key=state, label=label, count=len(records), advice=advice,
+                oldest=str(oldest or ''), action=service._action('gt.allocation.batch', records.ids)))
+        unresolved = exceptions.filtered(lambda e: not e.resolved and e.severity == 'blocking')
+        queues.append(dict(key='blocking', label=_('Blocking Exceptions'), count=len(unresolved),
+            advice=_('Resolve the underlying condition through its controlled workflow.'), oldest='',
+            action=service._action('gt.allocation.exception', unresolved.ids)))
+        product_ids = {r['product_id'] for r in live}
+        # No mixed-product quantity card, even when UoM display labels match.
+        quantity = None
+        if len(product_ids) == 1 and not diagnostics:
+            quantity = {key: sum(r[key] for r in live) for key in ('outstanding', 'reserved', 'pending', 'available', 'shortage', 'protected')}
+            quantity.update(uom=live[0]['uom'], coverage=ratio(quantity['reserved'], quantity['outstanding']))
+        historic_groups = defaultdict(lambda: dict(proposed=0, approved=0, applied=0, execution_approved=0))
+        for row in history:
+            group = historic_groups[(row['product_id'], row['uom_id'])]
+            group.update(product=row['product'], uom=row['uom'])
+            for key in ('proposed', 'approved', 'applied', 'execution_approved'):
+                group[key] += row[key]
+        for group in historic_groups.values():
+            group['accuracy'] = ratio(group['applied'], group['execution_approved'])
+        workflow = Counter(batches.mapped('state'))
+        return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
+            refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
+            diagnostics=diagnostics, history=history, trend=trend, historical_groups=list(historic_groups.values()),
+            workflow=[dict(state=state, label=_(label), count=workflow[state]) for state, label in STATES], queues=queues,
+            counts=dict(managed_products=len(product_ids) if not diagnostics else None,
+                shortage_cases=sum(r['shortage'] > 0 for r in live) if not diagnostics else None,
+                customers=len({r['customer_id'] for r in customers}) if not diagnostics else None,
+                orders=len({order for r in customers for order in r['order_ids']}) if not diagnostics else None),
+            quantities=quantity, exceptions=[dict(id=e.id, code=e.code, severity=e.severity, description=e.description,
+                company=e.company_id.display_name, warehouse=e.batch_id.warehouse_id.display_name,
+                product=e.batch_id.product_id.display_name, uom=e.batch_id.product_uom_id.display_name,
+                reference=e.batch_id.name, detected=str(e.detected_at), resolved=e.resolved, advice=e.corrective_action or '') for e in exceptions],
+            can_simulate=self.env.user.has_group(PREFIX+'group_user') or self.env.user.has_group(PREFIX+'group_manager'))
+
+    def _action(self, model, ids):
+        return dict(type='ir.actions.act_window', name=_('Allocation Analysis'), res_model=model,
+                    view_mode='list,form', domain=[('id', 'in', ids)])
+
+    @api.model
+    def export_csv(self, dataset, filters=None):
+        columns = {
+            'live': [('company', _('Company')), ('warehouse', _('Warehouse')), ('product', _('Product')), ('uom', _('UoM')), ('outstanding', _('Live Outstanding Demand')), ('reserved', _('Live Native Reservation')), ('available', _('Live Unreserved Stock')), ('shortage', _('Live Shortage'))],
+            'customers': [('company', _('Company')), ('warehouse', _('Warehouse')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('UoM')), ('outstanding', _('Live Outstanding Demand')), ('reserved', _('Live Reservation')), ('pending', _('Live Pending Demand')), ('coverage', _('Reservation Coverage %'))],
+            'history': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('state', _('State')), ('proposed', _('Simulation Activity Quantity')), ('approved', _('Approval Activity Quantity')), ('applied', _('Successful Execution Activity Quantity'))],
+            'exceptions': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('UoM')), ('code', _('Code')), ('severity', _('Severity')), ('description', _('Description')), ('resolved', _('Resolved'))],
+        }
+        if dataset not in columns:
+            raise ValidationError(_('Unsupported export dataset.'))
+        data = self.dashboard(filters)
+        if data['diagnostics'] and dataset in ('live', 'customers'):
+            raise ValidationError(_('Resolve unavailable reporting scopes before exporting live data.'))
+        rows = data[dataset]
+        if len(rows) > LIMIT:
+            raise ValidationError(_('Export is limited to 5,000 rows. Narrow the filters.'))
+        output = io.StringIO(newline='')
+        writer = csv.writer(output)
+        writer.writerow([label for key, label in columns[dataset]])
+        for row in rows:
+            writer.writerow([csv_cell(row.get(key, '')) for key, label in columns[dataset]])
+        return dict(filename='shortage_%s.csv' % dataset, content='\ufeff'+output.getvalue(), rows=len(rows))
+
+    @api.model
+    def customer_report_action(self, filters):
+        values = self._filters(filters)
+        if not values['customer_id']:
+            raise ValidationError(_('Select one commercial customer for the internal statement.'))
+        return self.env.ref(PREFIX+'action_customer_pdf').report_action([], data={'filters': filters})
