@@ -79,6 +79,50 @@ class TestReporting(AllocationCase):
         with self.assertRaises(AccessError):
             self.env['gt.allocation.engine'].with_user(self.auditor)._calculate(self.env.company, self.warehouse, self.product)
 
+    def test_reporting_priority_identity_survives_rename(self):
+        priority = self.env['gt.allocation.priority'].create(dict(name='Original priority label', code='REPORTIDENTITY', company_id=self.env.company.id))
+        self.customer.allocation_priority_id = priority
+        batch = self.proposal()
+        priority.name = 'Renamed priority label'
+        data = self.report(priority_id=priority.id)
+        self.assertEqual(len(data['history']), 1)
+        self.assertEqual(data['history'][0]['id'], batch.id)
+        self.assertEqual(data['history'][0]['proposed'], sum(batch.line_ids.filtered(lambda l: l.commercial_partner_id == self.customer).mapped('proposed_qty')))
+
+    def test_reporting_dated_release_deduplicates_scope_and_batch_events(self):
+        batch = self.approved()
+        self.apply(batch)
+        wizard = self.wizard(batch, 'controlled_release')
+        wizard.write(dict(entitlement_id=batch.entitlement_ids[0].id, quantity=10,
+            reason='Reporting verifies a single dated release despite duplicate batch evidence.'))
+        wizard.action_confirm()
+        before = self.native()
+        data = self.report()
+        self.assertEqual(sum(group['released'] for group in data['released_groups']), 10)
+        self.assertEqual(sum(row['applied'] for row in data['history']), 60)
+        self.assertEqual(sum(row['released'] for row in data['reconciliation']), 10)
+        self.assertEqual(self.native(), before)
+        for queue in data['queues']:
+            self.assertIn('responsible', queue)
+            self.assertIn('age_hours', queue)
+        self.assertFalse(self.report(date_from='2000-01-01', date_to='2000-01-31')['released_groups'])
+
+    def test_reporting_customer_performance_projection_and_audit_presentation(self):
+        batch = self.approved()
+        self.apply(batch)
+        model = self.env['gt.allocation.line.performance'].with_user(self.auditor)
+        rows = model.search([('batch_id', '=', batch.id)])
+        self.assertEqual(len(rows), len(batch.line_ids))
+        self.assertEqual(sum(rows.mapped('applied')), 60)
+        for field in ('proposed', 'reviewed', 'approved', 'applied', 'override_difference'):
+            self.assertFalse(model._fields[field].aggregator)
+        for role in (self.operator, self.manager, self.auditor):
+            with self.assertRaises(AccessError):
+                rows.with_user(role).write({'approved': 999})
+        self.assertTrue(all(event.evidence_summary for event in batch.event_ids))
+        with self.assertRaises(AccessError):
+            batch.event_ids[0].write({'reason': 'tampering'})
+
     def test_reporting_unauthorized_rpc_and_export(self):
         for method, args in [('dashboard', [{}]), ('filter_options', []), ('search_customers', ['Dealer']), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
             with self.subTest(method=method), self.assertRaises(AccessError):
