@@ -259,6 +259,6 @@ class TestStockExecution(AllocationCase):
 
     def test_apply_view_loads(self):
         batch = self.approved()
-        for model, view in [('gt.allocation.batch', 'view_batch_execution'), ('gt.allocation.apply.wizard', 'view_apply_wizard')]:
+        for model, view in [('gt.allocation.batch', 'view_batch_form'), ('gt.allocation.apply.wizard', 'view_apply_wizard')]:
             result = batch.env[model].get_view(batch.env.ref('gt_shortage_allocation_rules.' + view).id, 'form')
             self.assertIn('execution_blocker', result['arch'])
