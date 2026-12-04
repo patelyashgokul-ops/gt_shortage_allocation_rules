@@ -101,8 +101,8 @@ class ReleaseWizard(models.TransientModel):
         with self.env.cr.savepoint(), capability('release', holds=[hold.id], scopes=[hold.scope_id]):
             if self.retire_missing:
                 missing = max(0, authorized-reserved)
-                if not hold.attention or batch.product_id.uom_id.compare(quantity, missing):
-                    raise ValidationError('Confirm exactly the measured missing authorization after manager reconciliation.')
+                if not hold.attention or batch.product_id.uom_id.compare(quantity, missing) > 0:
+                    raise ValidationError('Retire no more than the measured missing authorization after manager reconciliation.')
                 hold._retire(quantity, reason+' Missing authorization retired; no native stock quantity changed.', grant=grant)
                 actual = 0
             else:
@@ -135,12 +135,14 @@ class ReleaseWizard(models.TransientModel):
                 hold._retire(actual, reason, grant=grant)
             hold._native_consistency()
             hold._reconcile(reason)
-            if hold.attention:
+            if hold.attention and not self.retire_missing:
                 raise ValidationError('Release did not resolve native attribution; no change was committed.')
             batch._event('reservation_release', batch.state, reason,
                 old={'authorization': authorized, 'native_reserved': reserved},
                 new={'authorization': hold._authorization(), 'native_reserved': hold._reserved(),
                      'actual_native_release': actual, 'retired_authorization': quantity, 'entitlement_id': grant.id})
+        if hold.attention:
+            return batch._notification('Selected missing authorization retired. Native stock was unchanged. Remaining discrepancy still requires manager reconciliation: '+hold.attention, True)
         return batch._notification('Verified native release completed.' if actual else 'Missing authorization retired. Native stock was unchanged.')
 
     def _release_protected(self):
