@@ -1,6 +1,7 @@
 # Copyright 2026 Golok Technology
 import math
 from odoo import api, fields, models
+from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError
 
 STATES = [(v, v.title()) for v in ('draft', 'simulated', 'submitted', 'approved', 'applied', 'stale', 'rejected', 'cancelled', 'closed')]
@@ -46,6 +47,20 @@ class Batch(models.Model):
     diagnostics_snapshot = fields.Json(readonly=True)
     metrics_snapshot = fields.Json(readonly=True)
     location_scope_snapshot = fields.Json(readonly=True)
+    source_move_ids = fields.Many2many('stock.move', 'gt_allocation_source_move_rel', readonly=True)
+    source_quant_ids = fields.Many2many('stock.quant', 'gt_allocation_source_quant_rel', readonly=True)
+    source_order_ids = fields.Many2many('sale.order', 'gt_allocation_source_order_rel', readonly=True)
+    source_partner_ids = fields.Many2many('res.partner', 'gt_allocation_source_partner_rel', readonly=True)
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if operation == 'read':
+            # Every original source record must remain readable. Trusted Domain
+            # objects use native any! so hidden sources cannot vanish in a join.
+            for field in ('source_move_ids', 'source_quant_ids', 'source_order_ids', 'source_partner_ids'):
+                domain &= Domain(field, 'not any!', ~Domain('id', 'access', 'read'))
+        return domain
     line_ids = fields.One2many('gt.allocation.line', 'batch_id', readonly=True)
     event_ids = fields.One2many('gt.allocation.event', 'batch_id', readonly=True)
     state = fields.Selection(STATES, default='draft', required=True, readonly=True)
@@ -97,7 +112,11 @@ class Batch(models.Model):
                 eligible_unmet_demand_snapshot=float(result['unmet']), shortage_quantity=float(result['shortage']),
                 proposed_allocation_quantity=float(result['allocated']), remaining_demand_quantity=float(result['remaining']),
                 source_fingerprint=result['fingerprint'], algorithm_version=VERSION, source_snapshot=result['source'],
-                diagnostics_snapshot=result['exclusions'], metrics_snapshot=canonical(metrics), location_scope_snapshot=result['locations']))
+                diagnostics_snapshot=result['exclusions'], metrics_snapshot=canonical(metrics), location_scope_snapshot=result['locations'],
+                source_move_ids=[fields.Command.set([m['id'] for m in result['source']['moves']])],
+                source_quant_ids=[fields.Command.set([q[0] for q in result['source']['quants']])],
+                source_order_ids=[fields.Command.set(sorted({m['order'] for m in result['source']['moves'] if m['order']}))],
+                source_partner_ids=[fields.Command.set(sorted({m['partner'] for m in result['source']['moves'] if m['partner']}))]))
             vals = [self.env['gt.allocation.line']._snapshot_values(row, result, batch.id) for row in result['rows']]
             # Narrow elevation for immutable, server-generated lines only. All related
             # records were checked by the completeness gate; clients supply no values.
@@ -136,6 +155,7 @@ class Line(models.Model):
     reason_codes = fields.Json(readonly=True)
     initial_quota_qty = fields.Float(readonly=True)
     redistributed_qty = fields.Float(readonly=True)
+    rounding_adjustment_qty = fields.Float(readonly=True)
     exception_reason = fields.Text()
     override_reason = fields.Text()
     state = fields.Selection(STATES, default='draft', required=True)
@@ -179,7 +199,7 @@ class Line(models.Model):
     def _snapshot_values(self, row, result, batch_id=False):
         from odoo import _
         strategy = result['policy'].strategy
-        codes = [strategy + '_allocation']
+        codes = ['quota_entitlement' if strategy == 'quota' else strategy + '_allocation']
         if row['reserved']:
             codes.append('demand_already_reserved')
         if row['remaining']:
@@ -188,6 +208,10 @@ class Line(models.Model):
             codes.append('uom_restriction')
         if row['redistributed']:
             codes.append('unused_quota_redistribution')
+        if row['rounding']:
+            codes.append('rounding_adjustment')
+        if not row['unmet']:
+            codes.append('no_remaining_demand')
         message = _('%(strategy)s proposed %(quantity)s additional units; protected %(reserved)s; remaining %(remaining)s.',
                     strategy=strategy, quantity=str(row['allocation']), reserved=str(row['reserved']), remaining=str(row['remaining']))
         if strategy == 'quota':
@@ -199,7 +223,7 @@ class Line(models.Model):
             outstanding_demand_snapshot=float(row['outstanding']), existing_reservation_snapshot=float(row['reserved']),
             eligible_unmet_demand_snapshot=float(row['unmet']), proposed_qty=float(row['allocation']), remaining_qty=float(row['remaining']),
             allocation_reason=message, reason_codes=codes, initial_quota_qty=float(row['initial']) if strategy == 'quota' else 0,
-            redistributed_qty=float(row['redistributed']), state='simulated')
+            redistributed_qty=float(row['redistributed']), rounding_adjustment_qty=float(row['rounding']), state='simulated')
 
 
 class Event(models.Model):

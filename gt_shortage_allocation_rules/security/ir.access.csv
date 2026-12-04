@@ -16,10 +16,12 @@ access_batch_user,batch user,gt.allocation.batch,group_user,cru,
 access_batch_manager,batch manager,gt.allocation.batch,group_manager,cru,
 access_batch_auditor,batch auditor,gt.allocation.batch,group_auditor,r,
 restriction_line,line companies,gt.allocation.line,,crud,"[('company_id', 'in', company_ids)]"
+restriction_line_source,line source access,gt.allocation.line,,r,"[('batch_id', 'access', 'read')]"
 access_line_user,line user,gt.allocation.line,group_user,r,
 access_line_manager,line manager,gt.allocation.line,group_manager,r,
 access_line_auditor,line auditor,gt.allocation.line,group_auditor,r,
 restriction_event,event companies,gt.allocation.event,,crud,"[('company_id', 'in', company_ids)]"
+restriction_event_source,event source access,gt.allocation.event,,r,"[('batch_id', 'access', 'read')]"
 access_event_user,event user,gt.allocation.event,group_user,r,
 access_event_manager,event manager,gt.allocation.event,group_manager,r,
 access_event_auditor,event auditor,gt.allocation.event,group_auditor,r,

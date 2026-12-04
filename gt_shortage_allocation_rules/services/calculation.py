@@ -63,9 +63,10 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         row['allocation'] = Decimal(0)
         row['initial'] = Decimal(0)
         row['redistributed'] = Decimal(0)
+        row['rounding'] = Decimal(0)
         moves.append(row)
         c = customers.setdefault(row['partner'], dict(partner=row['partner'], priority=row['priority'], scheduled=None,
-                                                      demand=Decimal(0), unmet=Decimal(0), grant=Decimal(0), initial=Decimal(0), rows=[]))
+                                                      demand=Decimal(0), unmet=Decimal(0), grant=Decimal(0), initial=Decimal(0), rounding=Decimal(0), rows=[]))
         if row.get('scheduled') and (not c['scheduled'] or row['scheduled'] < c['scheduled']):
             c['scheduled'] = row['scheduled']
         c['demand'] += row['capacity']
@@ -101,18 +102,21 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         for c in remainders:
             if remaining >= quantum and c['grant'] + quantum <= min(c['demand'], exact[c['partner']] + quantum) and exact[c['partner']] % quantum:
                 c['grant'] += quantum
+                c['rounding'] += quantum
                 remaining -= quantum
         for c in ordered:
             c['initial'] = c['grant']
         priority_grants(budget - sum((c['grant'] for c in ordered), Decimal(0)))
 
     for c in ordered:
-        remaining, initial = c['grant'], c['initial']
+        remaining, initial, rounding = c['grant'], c['initial'], c['rounding']
         c['rows'].sort(key=lambda r: (r.get('scheduled') or '9999', r.get('order_date') or '9999', r['order'], r['move']))
         for row in c['rows']:
             qty = floor(min(remaining, row['capacity']), row['step'])
             row['allocation'] = qty
             row['initial'] = min(initial, qty)
+            row['rounding'] = min(rounding, qty)
+            rounding -= row['rounding']
             row['redistributed'] = qty - row['initial'] if strategy == 'quota' else Decimal(0)
             initial -= row['initial']
             remaining -= qty

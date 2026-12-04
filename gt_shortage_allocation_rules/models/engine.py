@@ -136,7 +136,7 @@ class AllocationEngine(models.AbstractModel):
                 reason = 'picked_demand'
             elif move.restrict_partner_id or move.picking_id.owner_id or any(lines.mapped('owner_id')) or any(lines.mapped('package_id')) or any(lines.mapped('result_package_id')) or any(lines.mapped('lot_id')):
                 reason = 'unsupported_ownership_or_package'
-            elif root(move.uom_id) != root(product.uom_id) or root(sale.uom_id) != root(product.uom_id):
+            elif root(move.uom_id) != root(product.uom_id) or root(sale.product_uom_id) != root(product.uom_id):
                 reason = 'incompatible_uom'
             else:
                 try:
@@ -154,7 +154,7 @@ class AllocationEngine(models.AbstractModel):
                 sale=sale.id, order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
                 partner=order.partner_id.commercial_partner_id.id, date=str(move.picking_id.scheduled_date or ''),
                 order_date=str(order.date_order or ''), uom=move.uom_id.id, factor=move.uom_id.factor,
-                sale_uom=sale.uom_id.id, sale_factor=sale.uom_id.factor, owner=move.restrict_partner_id.id,
+                sale_uom=sale.product_uom_id.id, sale_factor=sale.product_uom_id.factor, owner=move.restrict_partner_id.id,
                 picking_owner=move.picking_id.owner_id.id, picking_partner=move.picking_id.partner_id.id,
                 rule=[move.rule_id.id, move.rule_id.action, move.rule_id.procure_method, move.rule_id.location_src_id.id,
                       move.rule_id.location_dest_id.id, move.rule_id.picking_type_id.id],
