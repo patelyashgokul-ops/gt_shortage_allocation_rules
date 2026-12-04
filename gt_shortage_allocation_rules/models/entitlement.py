@@ -202,7 +202,7 @@ class Hold(models.Model):
     _check_company_auto = True
     _rec_name = 'root_move_id'
 
-    scope_id = fields.Many2one('gt.allocation.scope', required=True, ondelete='restrict', check_company=True)
+    scope_id = fields.Many2one('gt.allocation.scope', required=True, ondelete='restrict', check_company=True, index=True)
     company_id = fields.Many2one(related='scope_id.company_id', store=True)
     product_id = fields.Many2one(related='scope_id.product_id', store=True)
     root_move_id = fields.Many2one('stock.move', required=True, check_company=True, ondelete='restrict')
