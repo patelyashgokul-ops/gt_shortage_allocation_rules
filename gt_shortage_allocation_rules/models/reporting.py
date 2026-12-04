@@ -335,7 +335,8 @@ class Reporting(models.AbstractModel):
                 original_move=hold.root_move_id.id, current_moves=', '.join(str(m.id) for m in hold.move_ids if m.state not in ('done', 'cancel')),
                 approved=line.approved_qty, applied=grant.applied_qty, reserved=current.get(grant.id, 0),
                 delivered=grant.consumed_qty, released=grant.released_qty, cancelled=grant.cancelled_qty,
-                remaining=remaining, status=status, status_code=status_code, reason=hold.attention or '', batch_id=batch.id))
+                remaining=remaining, status=status, status_code=status_code, reason=hold.attention or '', batch_id=batch.id,
+                scope_id=hold.scope_id.id))
         return rows
 
     @api.model
@@ -372,6 +373,13 @@ class Reporting(models.AbstractModel):
             advice=_('Resolve the underlying condition through its controlled workflow.'), oldest='',
             action=service._action('gt.allocation.exception', unresolved.ids)))
         reconciliation = service._reconciliation(batches, values)
+        unavailable_scopes = {row['scope_id']: row['reason'] for row in diagnostics}
+        for row in reconciliation:
+            if row['scope_id'] in unavailable_scopes and row['status_code'] != 'closed':
+                row.update(status_code='review', status=_('Requires Review'), reason=unavailable_scopes[row['scope_id']])
+        queues.append(dict(key='calculation', label=_('Stock or Configuration Review'), count=len(diagnostics),
+            advice=_('Restore supported configuration or reconcile native stock through the existing manager workflow.'),
+            oldest='', action=service._action('gt.allocation.scope', list(unavailable_scopes))))
         drift_ids = list({row['batch_id'] for row in reconciliation if row['status_code'] == 'drift'})
         queues.append(dict(key='drift', label=_('Reservation Drift Cases'), count=len(drift_ids),
             advice=_('Review native reservations and existing entitlement reconciliation.'), oldest='',
