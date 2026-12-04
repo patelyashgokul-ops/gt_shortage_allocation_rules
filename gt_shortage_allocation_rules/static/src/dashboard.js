@@ -3,6 +3,7 @@ import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useChart } from "@web/core/utils/chart_hook";
 import { formatFloat } from "@web/views/fields/formatters";
+import { deserializeDateTime, formatDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
 import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
 
@@ -56,6 +57,7 @@ export class AllocationDashboard extends Component {
             { key: "warehouse_id", source: "warehouses", label: _t("Warehouse") },
             { key: "product_id", source: "products", label: _t("Product") },
             { key: "category_id", source: "categories", label: _t("Product Category") },
+            { key: "policy_id", source: "policies", label: _t("Allocation Policy Revision") },
             { key: "customer_id", source: "customers", label: _t("Customer (customer analysis)") },
             { key: "priority_id", source: "priorities", label: _t("Customer Priority (customer analysis)") },
         ];
@@ -114,6 +116,7 @@ export class AllocationDashboard extends Component {
     }
     fmt(value) { return value === null || value === undefined ? _t("Not Applicable") : formatFloat(value, { digits: [16, 2] }); }
     metric(value) { return value === null || value === undefined ? _t("Unavailable") : String(value); }
+    date(value) { return value ? formatDateTime(deserializeDateTime(value)) : "—"; }
     open(action) { return this.action.doAction(action); }
     openRow(row) {
         const model = { live: "gt.allocation.scope", customers: "res.partner", pending: "stock.move", history: "gt.allocation.batch", reconciliation: "gt.allocation.entitlement", exceptions: "gt.allocation.exception" }[this.state.tab];
@@ -181,6 +184,7 @@ export class AllocationDashboard extends Component {
     }
     cell(row, key) {
         const value = row[key];
+        if (["scheduled", "detected"].includes(key)) return this.date(value);
         if (typeof value === "number") return this.fmt(value);
         if (typeof value === "boolean") return value ? _t("Yes") : _t("No");
         return value === null ? _t("Not Applicable") : value || "—";

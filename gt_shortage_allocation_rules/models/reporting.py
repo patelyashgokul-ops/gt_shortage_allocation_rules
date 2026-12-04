@@ -53,7 +53,7 @@ class Reporting(models.AbstractModel):
             records.check_access('read')
             return [dict(id=r.id, name=r.display_name) for r in records]
         partners = self.env['res.partner'].search([('parent_id', '=', False), '|', ('company_id', '=', False), ('company_id', '=', company.id)], limit=201)
-        return dict(companies=options(self.env.companies & self.env.user.company_ids),
+        return dict(companies=options(self.env.companies & self.env.user.company_ids), policies=options(policies),
             warehouses=options(policies.warehouse_id), products=options(products), categories=options(products.categ_id),
             customers=options(partners[:200]), customer_limit=len(partners) > 200,
             priorities=options(self.env['gt.allocation.priority'].search([('company_id', '=', company.id)])),
@@ -68,13 +68,13 @@ class Reporting(models.AbstractModel):
 
     def _filters(self, filters):
         self._authorize()
-        allowed = {'company_id', 'warehouse_id', 'product_id', 'category_id', 'customer_id', 'priority_id', 'strategy', 'state', 'date_from', 'date_to'}
+        allowed = {'company_id', 'warehouse_id', 'product_id', 'category_id', 'policy_id', 'customer_id', 'priority_id', 'strategy', 'state', 'date_from', 'date_to'}
         if not isinstance(filters, dict) or set(filters) - allowed:
             raise ValidationError(_('Unsupported reporting filters.'))
         values = dict(filters)
         for key, model in [('company_id', 'res.company'), ('warehouse_id', 'stock.warehouse'),
                            ('product_id', 'product.product'), ('category_id', 'product.category'),
-                           ('customer_id', 'res.partner'), ('priority_id', 'gt.allocation.priority')]:
+                           ('customer_id', 'res.partner'), ('priority_id', 'gt.allocation.priority'), ('policy_id', 'gt.allocation.policy')]:
             value = values.get(key)
             if value is not None and value is not False:
                 if type(value) is not int or value <= 0:
@@ -88,7 +88,7 @@ class Reporting(models.AbstractModel):
         company = values['company_id'] or self.env.company
         self._authorize(company)
         values['company_id'] = company
-        for key in ('warehouse_id', 'product_id', 'customer_id', 'priority_id'):
+        for key in ('warehouse_id', 'product_id', 'customer_id', 'priority_id', 'policy_id'):
             record = values[key]
             if record and record.company_id and record.company_id != company:
                 raise AccessError(_('The selected record belongs to another company.'))
@@ -121,7 +121,7 @@ class Reporting(models.AbstractModel):
 
     def _domain(self, values):
         domain = [('company_id', '=', values['company_id'].id)]
-        for key in ('warehouse_id', 'product_id'):
+        for key in ('warehouse_id', 'product_id', 'policy_id'):
             if values[key]:
                 domain.append((key, '=', values[key].id))
         if values['category_id']:
