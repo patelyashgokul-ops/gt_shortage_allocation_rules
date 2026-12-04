@@ -255,6 +255,11 @@ class Batch(models.Model):
         if not holds._reconcile() or any(self.entitlement_ids.mapped('remaining_qty')):
             self._exception('CLOSURE_RECONCILIATION_FAILED', 'Consume, release or cancel all remaining batch authorization and resolve native discrepancies before closure.')
             return self._notification('Closure blocked: reconcile remaining authorization and stock discrepancies.', True)
+        for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in (
+                'RESERVATION_DRIFT', 'ENTITLEMENT_INCONSISTENCY', 'CLOSURE_RECONCILIATION_FAILED')):
+            exception._resolve('Fresh native reconciliation and zero remaining batch authorization verified before closure.')
+        if self.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking'):
+            return self._notification('Closure blocked: resolve outstanding blocking execution exceptions first.', True)
         snapshot = canonical([dict(grant=g.id, applied=g.applied_qty, delivered=g.consumed_qty,
             released=g.released_qty, cancelled=g.cancelled_qty, remaining=g.remaining_qty,
             native_reserved=g.current_reserved_qty) for g in self.entitlement_ids])

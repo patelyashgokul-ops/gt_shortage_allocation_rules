@@ -247,6 +247,8 @@ class NormalWizard(models.TransientModel):
             raise ValidationError('NORMAL_STOCK_RELEASE_INVALID: resolve conflicting approved allocations first.')
         if scope.sudo().hold_ids.filtered('attention'):
             raise ValidationError('Resolve blocking managed stock reconciliation exceptions first.')
+        if scope.sudo().batch_ids.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking'):
+            raise ValidationError('Reconcile outstanding blocking batch exceptions before normal-stock release.')
         try:
             with self.env.cr.savepoint():
                 batch = self.env['gt.allocation.batch']._save_simulation(scope.company_id, scope.warehouse_id, scope.product_id, _normal=True)
