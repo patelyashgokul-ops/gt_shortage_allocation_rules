@@ -6,6 +6,7 @@ from fractions import Fraction
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import SQL
+from odoo.tools.translate import _lt
 from ..services.calculation import VERSION, calculate, canonical, fingerprint, number as _number
 
 
@@ -14,7 +15,7 @@ def number(value):
     try:
         return _number(value)
     except ValueError as exc:
-        raise ValidationError(_('Invalid stock or demand quantity: %s. Reconcile the source record before calculating.', str(exc))) from exc
+        raise ValidationError(_lt('Invalid stock or demand quantity: %s. Reconcile the source record before calculating.') % str(exc)) from exc
 
 
 class AllocationEngine(models.AbstractModel):
