@@ -126,14 +126,18 @@ class TestEngine(AllocationCase):
         self.assertEqual(result['unmet'],200)
 
     def test_native_read_only_and_snapshot(self):
-        self.stock_fixture(self.warehouse,self.product,60)
+        self.stock_fixture(self.warehouse,self.product,65)
         move = self.delivery_moves(self.sale())
         move._action_assign(force_qty=20)
+        unrelated = self.env['stock.move'].create({'product_id':self.product.id,'product_uom_qty':5,'uom_id':self.product.uom_id.id,
+            'location_id':self.warehouse.lot_stock_id.id,'location_dest_id':self.env.ref('stock.stock_location_customers').id})
+        unrelated._action_confirm(); unrelated._action_assign()
         def state():
+            scope = self.env['stock.move'].search([('product_id','=',self.product.id)])
             return (self.env['stock.quant'].search([('product_id','=',self.product.id)]).read(['quantity','reserved_quantity','owner_id']),
-                    move.read(['product_uom_qty','quantity','state','picked','procure_method']),
-                    move.move_line_ids.read(['quantity','quantity_product_uom','owner_id','location_id']),
-                    move.sale_line_id.read(['product_uom_qty']),move.picking_id.state)
+                    scope.read(['product_uom_qty','quantity','state','picked','procure_method','reference_ids']),
+                    scope.move_line_ids.read(['quantity','quantity_product_uom','owner_id','location_id']),
+                    move.sale_line_id.read(['product_uom_qty']),move.picking_id.state,self.env['stock.reference'].search([]).ids)
         before = state()
         batch = self.save()
         self.assertEqual(before,state())

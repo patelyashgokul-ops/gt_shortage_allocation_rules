@@ -105,6 +105,9 @@ class Batch(models.Model):
             metrics = {k: result[k] for k in ('pool', 'outstanding', 'reserved', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'precision_residual', 'fill_rate', 'coverage', 'excluded_physical')}
             metrics.update(customer_count=len(result['customers']), order_count=len({r['order'] for r in result['rows']}),
                            excluded_count=len(result['exclusions']), configuration_exceptions=0)
+            metrics.update(affected_customer_count=sum(c['unmet'] > c['grant'] for c in result['customers']),
+                affected_order_count=len({r['order'] for r in result['rows'] if r['remaining']}),
+                customers=[{k:v for k,v in c.items() if k != 'rows'} for c in result['customers']])
             super(Batch, batch).write(dict(state='simulated', policy_revision_snapshot=result['policy'].revision,
                 strategy_snapshot=result['policy'].strategy, allocation_timestamp=fields.Datetime.now(),
                 physical_stock_snapshot=float(result['physical']), protected_reserved_quantity_snapshot=float(result['protected']),
@@ -112,7 +115,8 @@ class Batch(models.Model):
                 eligible_unmet_demand_snapshot=float(result['unmet']), shortage_quantity=float(result['shortage']),
                 proposed_allocation_quantity=float(result['allocated']), remaining_demand_quantity=float(result['remaining']),
                 source_fingerprint=result['fingerprint'], algorithm_version=VERSION, source_snapshot=result['source'],
-                diagnostics_snapshot=result['exclusions'], metrics_snapshot=canonical(metrics), location_scope_snapshot=result['locations'],
+                diagnostics_snapshot={'demand':result['exclusions'], 'stock':result['stock_exclusions']},
+                metrics_snapshot=canonical(metrics), location_scope_snapshot=result['locations'],
                 source_move_ids=[fields.Command.set([m['id'] for m in result['source']['moves']])],
                 source_quant_ids=[fields.Command.set([q[0] for q in result['source']['quants']])],
                 source_order_ids=[fields.Command.set(sorted({m['order'] for m in result['source']['moves'] if m['order']}))],

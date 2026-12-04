@@ -45,7 +45,7 @@ class GenerateWizard(models.TransientModel):
         result = self.env['gt.allocation.engine']._calculate(self.company_id, self.warehouse_id, self.product_id)
         values = {k: float(result[k]) for k in ('physical', 'protected', 'pool', 'outstanding', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'fill_rate', 'coverage')}
         values['eligible_pool'] = values.pop('pool')
-        values.update(excluded_count=len(result['exclusions']), diagnostics=result['exclusions'], configuration_exceptions=0)
+        values.update(excluded_count=len(result['exclusions']), diagnostics={'demand':result['exclusions'], 'stock':result['stock_exclusions']}, configuration_exceptions=0)
         values['line_ids'] = [fields.Command.clear()]
         for row in result['rows']:
             line = self.env['gt.allocation.line']._snapshot_values(row, result)

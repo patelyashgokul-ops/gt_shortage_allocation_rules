@@ -155,6 +155,7 @@ class AllocationEngine(models.AbstractModel):
                 reason = 'invalid_reservation_data'
             raw = dict(id=move.id, state=move.state, demand=outstanding, reserved=reserved,
                 source=move.location_id.id, destination=move.location_dest_id.id, procurement=move.procure_method,
+                returned_move=move.origin_returned_move_id.id, scrap=move.is_scrap, move_warehouse=move.warehouse_id.id,
                 orig=sorted(move.move_orig_ids.ids), dest=sorted(move.move_dest_ids.ids), picked=move.picked,
                 sale=sale.id, order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
                 partner=order.partner_id.commercial_partner_id.id, date=str(move.picking_id.scheduled_date or ''),
@@ -205,6 +206,10 @@ class AllocationEngine(models.AbstractModel):
             raise ValidationError(_('Allocation validation failed: %s', str(exc))) from exc
         result.update(policy=policy, physical=physical, protected=protected,
             excluded_physical=sum((number(q.quantity) for q in quants - eligible_quants), Decimal(0)),
+            stock_exclusions=[dict(quant=q.id, physical=str(number(q.quantity)),
+                codes=[code for code, present in [('third_party_owned_stock',q.owner_id), ('packaged_stock',q.package_id),
+                    ('tracked_stock',q.lot_id), ('unsupported_location',q.location_id not in locations)] if present],
+                message=_('Physical stock excluded by ownership, package, tracking or source scope restrictions.')) for q in quants - eligible_quants],
             exclusions=excluded, source=canonical(payload), fingerprint=fingerprint(payload), locations=locations.ids,
             quotas={q.partner_id.id: q.percentage for q in quotas})
         return result
@@ -259,6 +264,10 @@ class AllocationEngine(models.AbstractModel):
         versions = []
         with self.env.registry.cursor() as cr:
             for table, domain in selections:
+                # Closed historical moves are irrelevant to open demand. Restrict
+                # their version watches as well as the main ORM discovery.
+                if table in ('stock_move', 'stock_move_line'):
+                    domain = SQL('(%s) AND state NOT IN (%s, %s)', domain, 'done', 'cancel')
                 cr.execute(SQL('SELECT id, xmin::text FROM %s WHERE %s ORDER BY id LIMIT 20001', SQL.identifier(table), domain))
                 rows = cr.fetchall()
                 if len(rows) > 20000:
