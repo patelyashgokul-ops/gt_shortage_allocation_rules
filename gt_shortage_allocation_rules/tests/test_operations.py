@@ -341,6 +341,18 @@ class TestOperations(AllocationCase):
         self.assertEqual(result['params']['type'], 'warning')
         self.assertEqual(move.quantity, 60)
 
+    def test_operations_normal_release_unauthorized_and_conflicting_approval(self):
+        batch, move = self.single()
+        scope = batch.managed_scope_id
+        with self.assertRaises(AccessError): scope.with_user(self.operator).action_normal_release()
+        with self.assertRaises(AccessError): scope.with_user(self.auditor).action_normal_release()
+        self.stock_fixture(self.warehouse, self.product, 40)
+        action = scope.with_user(self.manager).action_normal_release()
+        wizard = batch.env[action['res_model']].browse(action['res_id'])
+        with self.assertRaises(ValidationError): wizard.action_confirm()
+        self.assertEqual(move.quantity, 0)
+        self.assertFalse(batch.entitlement_ids)
+
     def test_operations_execution_mid_failure_is_atomic(self):
         batch = self.approved()
         before = self.native()
@@ -654,6 +666,8 @@ class TestOperations(AllocationCase):
         self.env['stock.quant']._update_available_quantity(self.product, child, 40)
         self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.warehouse.lot_stock_id.id)]).in_date = '2026-01-01 00:00:00'
         self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', child.id)]).in_date = '2026-02-01 00:00:00'
+        self.assertEqual(self.env['stock.quant']._get_removal_strategy(self.product, self.warehouse.lot_stock_id), 'lifo')
+        self.assertEqual(self.env['stock.quant']._gather(self.product, self.warehouse.lot_stock_id)[:1].location_id, child)
         self.make_sale(self.warehouse, self.customer, self.product, 100)
         self.policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
