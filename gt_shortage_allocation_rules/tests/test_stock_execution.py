@@ -446,7 +446,7 @@ class TestStockExecution(AllocationCase):
             reservation_calls=len(batch.line_ids.filtered(lambda line: line.approved_qty)),
             diagnostic_seconds=elapsed, diagnostic_queries=count,
             includes_source_revalidation_locks_reservation_verification_and_rollback=True,
-            committing_execution=False, reconciliation_measurement='blocked')))
+            committing_execution=False, reconciliation_measurement='measured separately by the actual Apply below')))
         start, queries = time.perf_counter(), sql_db.sql_counter
         self.wizard(batch, 'apply').action_confirm()
         execution_seconds, execution_queries = time.perf_counter()-start, sql_db.sql_counter-queries

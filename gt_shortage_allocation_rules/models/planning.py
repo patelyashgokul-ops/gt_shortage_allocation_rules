@@ -104,7 +104,7 @@ class Batch(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
-        raise AccessError('Batch updates require server-side workflow actions, deferred to subsequent phases.')
+        raise AccessError('Batch updates require controlled server-side workflow actions.')
 
     def _workflow_write(self, vals):
         """Private capability: never exposed by RPC or a context flag."""
