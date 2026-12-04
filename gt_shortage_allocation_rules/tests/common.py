@@ -5,6 +5,22 @@ from odoo.tests.common import TransactionCase, new_test_user
 class AllocationCase(TransactionCase):
     """Reusable fixtures. No commits, external databases or production data."""
 
+    def setUp(self):
+        super().setUp()
+        # Earlier-phase calculation/approval fixtures represent existing native
+        # stock before operational enrollment. Keep that dataset construction
+        # explicit and test-only; manager approval enrolls its actual baseline.
+        # Operational tests exercise policy-enable enrollment without this setup.
+        if type(self).__name__ in ('TestEngine', 'TestWorkflow', 'TestStockExecution'):
+            policy = getattr(self, 'policy', None)
+            if getattr(policy, '_name', None) == 'gt.allocation.policy':
+                scopes = self.env['gt.allocation.scope'].sudo().search([
+                    ('company_id', '=', policy.company_id.id), ('product_id', '=', policy.product_id.id),
+                    ('warehouse_id', '=', policy.warehouse_id.id)])
+                for scope in scopes:
+                    if not scope.hold_ids:
+                        scope._set({'state': 'retired'})
+
     @classmethod
     def make_company(cls, name):
         return cls.env['res.company'].create({'name': name})

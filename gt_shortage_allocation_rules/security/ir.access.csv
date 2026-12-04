@@ -21,7 +21,7 @@ access_line_user,line user,gt.allocation.line,group_user,r,
 access_line_manager,line manager,gt.allocation.line,group_manager,r,
 access_line_auditor,line auditor,gt.allocation.line,group_auditor,r,
 restriction_event,event companies,gt.allocation.event,,crud,"[('company_id', 'in', company_ids)]"
-restriction_event_source,event source access,gt.allocation.event,,r,"['|',('batch_id', 'access', 'read'),('scope_id','access','read')]"
+restriction_event_source,event source access,gt.allocation.event,,r,"['|','&',('batch_id','!=',False),('batch_id','access','read'),'&',('scope_id','!=',False),('scope_id','access','read')]"
 access_event_user,event user,gt.allocation.event,group_user,r,
 access_event_manager,event manager,gt.allocation.event,group_manager,r,
 access_event_auditor,event auditor,gt.allocation.event,group_auditor,r,

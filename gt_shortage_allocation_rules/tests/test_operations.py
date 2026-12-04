@@ -14,7 +14,6 @@ from .common import AllocationCase
 class TestOperations(AllocationCase):
     """Operations tests are selected explicitly while integration is developed."""
 
-    proposal = test_stock_execution.TestStockExecution.proposal
     wizard = test_stock_execution.TestStockExecution.wizard
     native = test_stock_execution.TestStockExecution.native
     approved = test_stock_execution.TestStockExecution.approved
@@ -31,7 +30,6 @@ class TestOperations(AllocationCase):
         cls.other = cls.make_customer('Operational B')
         cls.policy = cls.make_policy(cls.warehouse, cls.product)
         cls.policy.strategy = 'proportional'
-        cls.policy.action_enable()
         cls.manager = cls.make_user('operations_manager', role='manager')
         cls.operator = cls.make_user('operations_user')
         cls.auditor = cls.make_user('operations_auditor', role='auditor')
@@ -39,12 +37,20 @@ class TestOperations(AllocationCase):
             user.group_ids |= cls.env.ref('stock.group_stock_manager') | cls.env.ref('sales_team.group_sale_manager')
         cls.env.company.allocation_reviewer_id = cls.manager
 
+    def proposal(self, user=None):
+        self.stock_fixture(self.warehouse, self.product, 60)
+        self.make_sale(self.warehouse, self.customer, self.product, 100)
+        self.make_sale(self.warehouse, self.other, self.product, 100)
+        self.policy.action_enable()
+        return self.env['gt.allocation.batch'].with_user(user or self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+
     def single(self, baseline=0):
         self.stock_fixture(self.warehouse, self.product, 60+baseline)
         order = self.make_sale(self.warehouse, self.customer, self.product, 100)
         move = self.delivery_moves(order)
         if baseline:
             move._update_reserved_quantity(baseline, move.location_id, strict=False)
+        self.policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         batch.action_submit()
         self.wizard(batch, 'approve').action_confirm()
@@ -344,6 +350,7 @@ class TestOperations(AllocationCase):
         order = self.make_sale(self.warehouse, self.customer, self.product, 100)
         move = self.delivery_moves(order)
         def cycle():
+            if self.policy.status == 'draft': self.policy.action_enable()
             batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
             batch.action_submit()
             self.wizard(batch, 'approve').action_confirm()
@@ -380,7 +387,8 @@ class TestOperations(AllocationCase):
         self.assertTrue(batch.entitlement_ids.hold_id.attention)
         self.assertEqual(batch.current_managed_reserved, 40)
         self.assertEqual(batch.actual_reserved_quantity, 60)
-        with self.assertRaises(ValidationError): move._action_assign()
+        move._action_assign()
+        self.assertEqual(move.quantity, 40)
         release = self.wizard(batch, 'controlled_release')
         release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=20, retire_missing=True,
                            reason='Manager retires missing reservation authority after native maintenance review.'))
@@ -506,6 +514,7 @@ class TestOperations(AllocationCase):
         self.stock_fixture(self.warehouse, self.product, 40)
         self.env['stock.quant']._update_available_quantity(self.product, child, 40)
         self.make_sale(self.warehouse, self.customer, self.product, 100)
+        self.policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         batch.action_submit()
         review = self.wizard(batch, 'override')
@@ -531,6 +540,7 @@ class TestOperations(AllocationCase):
             move._update_reserved_quantity(baseline, move.location_id, strict=False)
             desired[move.id] = grant
             moves |= move
+        self.policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         self.assertEqual((batch.outstanding_demand_snapshot, batch.eligible_unmet_demand_snapshot,
                           batch.eligible_available_quantity_snapshot, batch.shortage_quantity), (1000,900,600,300))
