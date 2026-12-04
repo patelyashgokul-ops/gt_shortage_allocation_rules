@@ -1,4 +1,6 @@
 <odoo>
+<!-- Remove the superseded addon-only inherited view before rebuilding its base. -->
+<delete model="ir.ui.view" search="[('name','=','allocation.batch.operations.columns'),('model','=','gt.allocation.batch'),('inherit_id','!=',False)]"/>
 <record id="view_priority_list" model="ir.ui.view"><field name="name">allocation.priority.list</field><field name="model">gt.allocation.priority</field><field name="arch" type="xml"><list><field name="name"/><field name="code"/><field name="sequence"/><field name="active"/><field name="company_id"/></list></field></record>
 <record id="view_priority_form" model="ir.ui.view"><field name="name">allocation.priority.form</field><field name="model">gt.allocation.priority</field><field name="arch" type="xml"><form><sheet><group><field name="name"/><field name="code"/><field name="sequence"/><field name="active"/><field name="company_id"/></group></sheet></form></field></record>
 <record id="view_priority_search" model="ir.ui.view"><field name="name">allocation.priority.search</field><field name="model">gt.allocation.priority</field><field name="arch" type="xml"><search><field name="name"/><field name="code"/><field name="sequence"/><field name="active"/><field name="company_id"/><filter name="group_company_id" string="Company" context="{&apos;group_by&apos;: &apos;company_id&apos;}"/></search></field></record>
