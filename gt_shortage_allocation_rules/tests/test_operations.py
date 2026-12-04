@@ -330,6 +330,7 @@ class TestOperations(AllocationCase):
         unrelated._action_confirm()
         unrelated._action_assign()
         self.assertEqual(unrelated.quantity, 20)
+
         batch, move = self.single()
         self.apply(batch)
         wizard = self.wizard(batch, 'controlled_release')
@@ -346,6 +347,15 @@ class TestOperations(AllocationCase):
         self.assertEqual(move.quantity, 40)
         self.assertEqual(batch.actual_reserved_quantity, 60)
         self.assertEqual(unrelated.quantity, 20)
+
+        final_release = self.wizard(batch, 'controlled_release')
+        final_release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=40,
+            reason='Manager releases the remaining grant while preserving immutable native execution identity.'))
+        final_release.action_confirm()
+        self.assertEqual(move.quantity, 0)
+        self.assertEqual(batch.entitlement_ids.remaining_qty, 0)
+        with self.assertRaises(ValidationError): move.write({'procure_method': 'make_to_order'})
+        with self.assertRaises(ValidationError): move.picking_id.write({'partner_id': self.other.id})
 
     def test_operations_closure_preserves_hold(self):
         batch, move = self.single()

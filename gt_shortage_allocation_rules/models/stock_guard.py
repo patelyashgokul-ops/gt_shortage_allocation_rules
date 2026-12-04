@@ -147,7 +147,7 @@ class Move(models.Model):
             identities = {'product_id', 'company_id', 'sale_line_id', 'location_id', 'location_dest_id',
                           'uom_id', 'procure_method', 'move_orig_ids', 'move_dest_ids', 'route_ids', 'restrict_partner_id', 'picking_id'}
             if identities.intersection(values) and not all(permitted({'done', 'cancel'}, h.id) for h in holds):
-                if any(h._authorization() for h in holds) or any(m.state == 'done' for m in self):
+                if any(h._authorization() or h.entitlement_ids or h.protected_qty for h in holds) or any(m.state == 'done' for m in self):
                     raise ValidationError('Managed demand identity cannot transfer existing stock authorization. Cancel/reconcile it first.')
             if 'quantity' in values:
                 quantity = values['quantity']
@@ -540,6 +540,6 @@ class Picking(models.Model):
         fence_moves(self.move_ids)
         holds = self.move_ids._gt_holds()
         if holds and values.keys() & {'company_id', 'partner_id', 'picking_type_id', 'location_id', 'location_dest_id', 'owner_id'}:
-            if any(h._authorization() for h in holds):
+            if any(h._authorization() or h.entitlement_ids or h.protected_qty for h in holds):
                 raise ValidationError('Resolve managed reservations before changing delivery identity.')
         return super().write(values)
