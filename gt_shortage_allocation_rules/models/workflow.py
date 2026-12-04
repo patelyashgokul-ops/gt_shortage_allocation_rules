@@ -147,13 +147,33 @@ class Workflow(models.Model):
         self.check_access('write')
         if any(kwargs.get(key) for key in ('outgoing_email_to', 'outgoing_email_cc', 'email_to', 'email_cc')):
             raise AccessError('Allocation chatter is limited to authorized internal recipients.')
-        def allowed(partners):
-            users = self.env['res.users'].sudo().search([('partner_id', 'in', partners or []), ('active', '=', True), ('share', '=', False)])
-            return [u.partner_id.id for u in users if self._eligible_recipient(u)]
-        partner_ids = allowed(partner_ids)
+        partner_ids = self._allowed_partners(partner_ids)
         if 'partner_cc_ids' in kwargs:
-            kwargs['partner_cc_ids'] = allowed(kwargs['partner_cc_ids'])
+            kwargs['partner_cc_ids'] = self._allowed_partners(kwargs['partner_cc_ids'])
         return super().message_post(body=body, partner_ids=partner_ids, **kwargs)
+
+    def _allowed_partners(self, partners):
+        users = self.env['res.users'].sudo().search([('partner_id', 'in', partners or []), ('active', '=', True), ('share', '=', False)])
+        return [u.partner_id.id for u in users if self._eligible_recipient(u)]
+
+    def message_notify(self, *, partner_ids=None, **kwargs):
+        self.ensure_one()
+        self.check_access('write')
+        if kwargs.get('model', self._name) != self._name or kwargs.get('res_id', self.id) != self.id:
+            raise AccessError('An allocation notification must reference its authorized batch.')
+        if any(kwargs.get(key) for key in ('outgoing_email_to', 'outgoing_email_cc', 'email_to', 'email_cc')):
+            raise AccessError('Allocation notifications require authorized internal recipients.')
+        kwargs.update(model=self._name, res_id=self.id)
+        if 'partner_cc_ids' in kwargs:
+            kwargs['partner_cc_ids'] = self._allowed_partners(kwargs['partner_cc_ids'])
+        return super().message_notify(partner_ids=self._allowed_partners(partner_ids), **kwargs)
+
+    def message_subscribe(self, partner_ids=None, subtype_ids=None):
+        for batch in self:
+            batch.check_access('write')
+            if set(partner_ids or []) - set(batch._allowed_partners(partner_ids)):
+                raise AccessError('Only authorized internal users may follow an allocation batch.')
+        return super().message_subscribe(partner_ids=partner_ids, subtype_ids=subtype_ids)
 
     def _notify_get_recipients(self, message, **kwargs):
         recipients = super()._notify_get_recipients(message, **kwargs)
@@ -254,7 +274,7 @@ class Workflow(models.Model):
             if not row or line.company_id != self.company_id or line.commercial_partner_id.id != row['partner']:
                 raise ValidationError('Unsupported or inconsistent allocation demand.')
             qty = Decimal(str(changes.get(line.id, line.reviewed_qty)))
-            if not qty.is_finite() or qty < 0 or qty % row['step'] or qty > row['unmet']:
+            if not qty.is_finite() or qty < 0 or qty > row['unmet'] or qty % row['step']:
                 raise ValidationError('Reviewed quantity must be finite, nonnegative, representable in both UoMs and within eligible unmet demand.')
             if abs(Decimal(str(line.proposed_qty)) - row['allocation']) > Decimal('0.00000001'):
                 raise ValidationError('Original proposal integrity failed.')

@@ -387,6 +387,8 @@ class TestWorkflow(AllocationCase):
         self.assertFalse(message.notification_ids)
         self.assertFalse(message.sudo().mail_ids)
         self.assertFalse(message.partner_ids)
+        self.assertFalse(batch.message_notify(partner_ids=[customer.id, foreign.partner_id.id], body='Private allocation review'))
+        with self.assertRaises(AccessError): batch.message_subscribe(partner_ids=[customer.id])
 
     def test_company_and_source_access_isolation(self):
         batch = self.proposal()
