@@ -42,6 +42,22 @@ class Reporting(models.AbstractModel):
     _name = 'gt.allocation.reporting'
     _description = 'Shortage Allocation Reporting Service'
 
+    @api.model
+    def filter_options(self, company_id=None):
+        values = self._filters({'company_id': company_id})
+        company = values['company_id']
+        policies = self._complete('gt.allocation.policy', [('company_id', '=', company.id)])
+        products = policies.product_id
+        def options(records):
+            records.check_access('read')
+            return [dict(id=r.id, name=r.display_name) for r in records]
+        partners = self.env['res.partner'].search([('parent_id', '=', False), '|', ('company_id', '=', False), ('company_id', '=', company.id)], limit=201)
+        return dict(companies=options(self.env.companies & self.env.user.company_ids),
+            warehouses=options(policies.warehouse_id), products=options(products), categories=options(products.categ_id),
+            customers=options(partners[:200]), customer_limit=len(partners) > 200,
+            priorities=options(self.env['gt.allocation.priority'].search([('company_id', '=', company.id)])),
+            company_id=company.id)
+
     def _authorize(self, company=None):
         user = self.env.user
         if not user.active or user.share or not any(user.has_group(PREFIX + role) for role in ('group_user', 'group_manager', 'group_auditor')):
@@ -134,8 +150,8 @@ class Reporting(models.AbstractModel):
             if values['customer_id']:
                 lines = lines.filtered(lambda line: line.commercial_partner_id == values['customer_id'])
             if values['priority_id']:
-                # Historical sequence snapshot is intentional, not current assignment.
-                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].sequence)
+                # Existing history captures the priority label, not its ID.
+                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].name)
             if not lines:
                 continue
             activity = {key: bool(batch[key] and start <= batch[key] < end) for key in
@@ -216,7 +232,7 @@ class Reporting(models.AbstractModel):
                     protected_qty += sum(float(r['reserved']) for r in customer['rows'] if not self.env['stock.move'].browse(r['move']).gt_allocation_hold_id)
                     customers.append(dict(id=f'{scope.id}:{partner_id}', scope_id=scope.id, customer_id=partner_id,
                         customer=partner.display_name, company=row['company'], warehouse=row['warehouse'], product=row['product'],
-                        product_id=product.id, uom=row['uom'], priority=customer['priority_name'], quota=float(customer['quota']),
+                        product_id=product.id, uom=row['uom'], priority=customer['rows'][0]['priority_name'], quota=float(customer['quota']),
                         outstanding=float(customer['outstanding']), reserved=float(customer['reserved']),
                         protected=protected_qty, managed=max(0, float(customer['reserved'])-protected_qty),
                         pending=float(customer['unmet']), coverage=ratio(customer['reserved'], customer['outstanding']),
@@ -227,7 +243,7 @@ class Reporting(models.AbstractModel):
                         move = self.env['stock.move'].browse(source['move'])
                         scheduled = move.picking_id.scheduled_date
                         pending.append(dict(id=move.id, company=row['company'], warehouse=row['warehouse'], product=row['product'],
-                            uom=row['uom'], customer=partner.display_name, priority=customer['priority_name'],
+                            uom=row['uom'], customer=partner.display_name, priority=customer['rows'][0]['priority_name'],
                             order=move.sale_line_id.order_id.name, picking=move.picking_id.name,
                             scheduled=str(scheduled or ''), overdue=bool(scheduled and scheduled < fields.Datetime.now()),
                             outstanding=float(source['outstanding']), reserved=float(source['reserved']), pending=float(source['unmet']),
@@ -240,6 +256,42 @@ class Reporting(models.AbstractModel):
         if len(pending) > LIMIT:
             raise ValidationError(_('Pending demand exceeds 5,000 rows; select a product or warehouse.'))
         return summaries, customers, pending, diagnostics
+
+    def _reconciliation(self, batches, values):
+        grants = self._complete('gt.allocation.entitlement', [('batch_id', 'in', batches.ids)])
+        holds = grants.hold_id
+        holds.check_access('read')
+        # Verify entire lineage before calling native counters; no sudo compute.
+        self._complete('stock.move', [('gt_allocation_hold_id', 'in', holds.ids)])
+        self._complete('stock.move.line', [('move_id.gt_allocation_hold_id', 'in', holds.ids)])
+        all_grants = self._complete('gt.allocation.entitlement', [('hold_id', 'in', holds.ids)])
+        current = {}
+        for hold in holds:
+            available = max(0, hold._reserved()-hold._protected_remaining())
+            for grant in all_grants.filtered(lambda g: g.hold_id == hold).sorted('id'):
+                balance = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
+                current[grant.id] = min(balance, available)
+                available -= current[grant.id]
+        rows = []
+        for grant in grants:
+            hold, batch, line = grant.hold_id, grant.batch_id, grant.line_id
+            partner = hold.commercial_partner_id
+            partner.check_access('read')
+            if values['customer_id'] and partner != values['customer_id']:
+                continue
+            remaining = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
+            status = _('Closed') if batch.state == 'closed' else _('Requires Review') if hold.attention else _('Authorization Exhausted') if not remaining else _('Pending Fulfillment')
+            if remaining and current.get(grant.id, 0) < remaining:
+                status = _('Reservation Drift')
+            rows.append(dict(id=grant.id, reference=batch.name, execution=grant.execution_reference,
+                company=batch.company_id.display_name, warehouse=batch.warehouse_id.display_name,
+                product=batch.product_id.display_name, uom=batch.product_uom_id.display_name,
+                customer=partner.display_name, order=line.sale_order_id.name, picking=line.picking_id.name,
+                original_move=hold.root_move_id.id, current_moves=', '.join(str(m.id) for m in hold.move_ids if m.state not in ('done', 'cancel')),
+                approved=line.approved_qty, applied=grant.applied_qty, reserved=current.get(grant.id, 0),
+                delivered=grant.consumed_qty, released=grant.released_qty, cancelled=grant.cancelled_qty,
+                remaining=remaining, status=status, reason=hold.attention or '', batch_id=batch.id))
+        return rows
 
     @api.model
     def dashboard(self, filters=None):
@@ -268,6 +320,12 @@ class Reporting(models.AbstractModel):
         queues.append(dict(key='blocking', label=_('Blocking Exceptions'), count=len(unresolved),
             advice=_('Resolve the underlying condition through its controlled workflow.'), oldest='',
             action=service._action('gt.allocation.exception', unresolved.ids)))
+        reconciliation = service._reconciliation(batches, values)
+        for key, label, records, advice in [
+                ('failed', _('Failed Execution Cases'), batches.filtered(lambda b: b.execution_status == 'blocked'), _('Review execution exceptions before retrying Apply.')),
+                ('reconcile', _('Pending Reconciliation'), batches.filtered(lambda b: b.execution_status == 'attention'), _('Open the existing manager reconciliation workflow.')),
+                ('closure', _('Closure Review Candidates'), batches.filtered(lambda b: b.state == 'applied' and not any(g.remaining_qty for g in b.entitlement_ids)), _('Reconcile and confirm closure; eligibility is checked again.'))]:
+            queues.append(dict(key=key, label=label, count=len(records), advice=advice, oldest='', action=service._action('gt.allocation.batch', records.ids)))
         product_ids = {r['product_id'] for r in live}
         # No mixed-product quantity card, even when UoM display labels match.
         quantity = None
@@ -286,7 +344,8 @@ class Reporting(models.AbstractModel):
         return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
             diagnostics=diagnostics, history=history, trend=trend, historical_groups=list(historic_groups.values()),
-            workflow=[dict(state=state, label=_(label), count=workflow[state]) for state, label in STATES], queues=queues,
+            reconciliation=reconciliation,
+            workflow=[dict(state=state, label=_(label), count=workflow[state], action=service._action('gt.allocation.batch', batches.filtered(lambda b: b.state == state).ids)) for state, label in STATES], queues=queues,
             counts=dict(managed_products=len(product_ids) if not diagnostics else None,
                 shortage_cases=sum(r['shortage'] > 0 for r in live) if not diagnostics else None,
                 customers=len({r['customer_id'] for r in customers}) if not diagnostics else None,
@@ -308,6 +367,7 @@ class Reporting(models.AbstractModel):
             'customers': [('company', _('Company')), ('warehouse', _('Warehouse')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('UoM')), ('outstanding', _('Live Outstanding Demand')), ('reserved', _('Live Reservation')), ('pending', _('Live Pending Demand')), ('coverage', _('Reservation Coverage %'))],
             'history': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('state', _('State')), ('proposed', _('Simulation Activity Quantity')), ('approved', _('Approval Activity Quantity')), ('applied', _('Successful Execution Activity Quantity'))],
             'exceptions': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('product', _('Product')), ('uom', _('UoM')), ('code', _('Code')), ('severity', _('Severity')), ('description', _('Description')), ('resolved', _('Resolved'))],
+            'reconciliation': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('execution', _('Execution')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('applied', _('Historical Applied')), ('reserved', _('Current Managed Reservation')), ('delivered', _('Attributed Delivered')), ('released', _('Released Authorization')), ('cancelled', _('Cancelled Authorization')), ('remaining', _('Remaining Authorization')), ('status', _('Status'))],
         }
         if dataset not in columns:
             raise ValidationError(_('Unsupported export dataset.'))
