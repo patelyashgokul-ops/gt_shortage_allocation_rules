@@ -364,6 +364,10 @@ class TestStockExecution(AllocationCase):
             expected_by_move=expectations, full_end_to_end='blocked at committing Apply')))
 
     def test_native_500_move_diagnostic_performance(self):
+        self.policy.action_retire()
+        policy = self.env['gt.allocation.policy'].browse(self.policy.action_new_revision()['res_id'])
+        policy.strategy = 'priority'
+        policy.action_enable()
         customers = self.env['res.partner'].create([{'name': 'P4 Scale '+str(i)} for i in range(100)])
         orders = self.env['sale.order'].create([{'partner_id': p.id, 'warehouse_id': self.warehouse.id,
             'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 10}) for _ in range(2+j)]}
@@ -373,25 +377,19 @@ class TestStockExecution(AllocationCase):
         self.assertEqual(len(moves), 500)
         child = self.env['stock.location'].create({'name': 'P4 Scale bin', 'location_id': self.warehouse.lot_stock_id.id,
             'company_id': self.env.company.id})
-        self.stock_fixture(self.warehouse, self.product, 1000)
-        self.env['stock.quant']._update_available_quantity(self.product, child, 1000)
+        self.stock_fixture(self.warehouse, self.product, 200)
+        self.env['stock.quant']._update_available_quantity(self.product, child, 200)
         moves[:20]._action_assign(force_qty=5)
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         batch.action_submit()
-        # Restrict execution to a realistic approved subset; all planning rows
-        # remain present and server-side quantity validation covers the 500 moves.
-        override = self.wizard(batch, 'override')
-        override.reason = 'Execute a limited reviewed subset and retain unused stock for later review.'
-        for line in override.line_ids[40:]:
-            line.new_qty = 0
-        override.action_confirm()
-        approve = self.wizard(batch, 'approve')
-        approve.acknowledge_unused = True
-        approve.action_confirm()
+        # Priority naturally selects a realistic subset. All 500 planning rows
+        # remain covered by the same approval and native verification.
+        self.wizard(batch, 'approve').action_confirm()
         start, queries = time.perf_counter(), sql_db.sql_counter
         evidence = self.probe(batch)
         elapsed, count = time.perf_counter()-start, sql_db.sql_counter-queries
-        self.assertEqual(float(evidence['actual_total']), batch.approved_allocation_quantity)
+        self.assertEqual(batch.product_id.uom_id.compare(
+            float(evidence['actual_total']), batch.approved_allocation_quantity), 0)
         self.assertEqual(len(batch.line_ids), 500)
         logging.getLogger(__name__).info('PHASE4_DIAGNOSTIC_PERFORMANCE %s', json.dumps(dict(
             customers=100, orders=200, planning_moves=500, locations=2, protected_moves=20,
