@@ -295,6 +295,13 @@ class TestOperations(AllocationCase):
         self.assertEqual(before, self.native())
 
     def test_operations_controlled_release(self):
+        self.stock_fixture(self.warehouse, self.product, 20)
+        unrelated = self.env['stock.move'].create(dict(product_id=self.product.id, product_uom_qty=20,
+            uom_id=self.product.uom_id.id, company_id=self.env.company.id,
+            location_id=self.warehouse.lot_stock_id.id, location_dest_id=self.warehouse.wh_output_stock_loc_id.id))
+        unrelated._action_confirm()
+        unrelated._action_assign()
+        self.assertEqual(unrelated.quantity, 20)
         batch, move = self.single()
         self.apply(batch)
         wizard = self.wizard(batch, 'controlled_release')
@@ -306,6 +313,7 @@ class TestOperations(AllocationCase):
         move._action_assign()
         self.assertEqual(move.quantity, 40)
         self.assertEqual(batch.actual_reserved_quantity, 60)
+        self.assertEqual(unrelated.quantity, 20)
 
     def test_operations_closure_preserves_hold(self):
         batch, move = self.single()
