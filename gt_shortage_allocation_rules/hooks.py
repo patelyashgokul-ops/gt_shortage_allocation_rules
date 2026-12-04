@@ -1,6 +1,10 @@
 # Copyright 2026 Golok Technology
 def post_init_hook(env):
-    for company in env['res.company'].search([]):
+    seed_companies(env, env['res.company'].search([]))
+
+
+def seed_companies(env, companies):
+    for company in companies:
         for sequence, name in enumerate(('Platinum', 'Gold', 'Silver', 'Standard'), 1):
             code = name.upper()
             if not env['gt.allocation.priority'].with_context(active_test=False).search_count([('company_id', '=', company.id), ('code', '=', code)]):

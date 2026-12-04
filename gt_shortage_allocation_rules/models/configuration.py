@@ -32,6 +32,15 @@ class Company(models.Model):
     _inherit = 'res.company'
     allocation_lock_version = fields.Integer(default=0, groups='base.group_system')
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        companies = super().create(vals_list)
+        from ..hooks import seed_companies
+        # Company creation is already authorized by the native ORM. Elevation
+        # is limited to initial records for these exact newly created companies.
+        seed_companies(self.env(su=True), companies)
+        return companies
+
 
 class Partner(models.Model):
     _inherit = 'res.partner'

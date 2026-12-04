@@ -116,6 +116,14 @@ class TestFoundation(AllocationCase):
         self.assertNotEqual(a.name, b.name)
         self.assertNotEqual(a.name, 'New')
 
+    def test_user_batch_permissions(self):
+        user = self.make_user('allocation_planner')
+        batch = self.env['gt.allocation.batch'].with_user(user).create({'policy_id': self.policy().id})
+        self.assertEqual(batch.requested_by, user)
+        with self.assertRaises(AccessError): batch.write({'approved_by': user.id})
+        with self.assertRaises(AccessError): batch.write({'applied_by': user.id})
+        with self.assertRaises(AccessError): self.policy().with_user(user).action_enable()
+
     def test_child_priority(self):
         priority = self.make_priority(self.env.company)
         self.assign_priority(self.customer, priority)
