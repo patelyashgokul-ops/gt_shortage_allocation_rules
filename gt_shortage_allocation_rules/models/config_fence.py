@@ -23,7 +23,8 @@ class Location(models.Model):
         return super().create(values)
 
     def write(self, values):
-        self.env['gt.allocation.stock.fence']._configuration(exclusive=True)
+        if values.keys() & {'name', 'active', 'usage', 'company_id', 'location_id', 'warehouse_id', 'removal_strategy_id', 'parent_path', 'complete_name'}:
+            self.env['gt.allocation.stock.fence']._configuration(exclusive=True)
         return super().write(values)
 
     def unlink(self):

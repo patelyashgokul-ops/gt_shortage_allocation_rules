@@ -110,6 +110,9 @@ def install_fences(env):
             IF TG_OP <> 'INSERT' THEN oldj=to_jsonb(OLD); END IF;
             IF TG_OP <> 'DELETE' THEN newj=to_jsonb(NEW); END IF;
             IF TG_OP='UPDATE' THEN
+                IF TG_TABLE_NAME='stock_location' AND
+                    (oldj->'name',oldj->'active',oldj->'usage',oldj->'company_id',oldj->'location_id',oldj->'warehouse_id',oldj->'removal_strategy_id',oldj->'parent_path',oldj->'complete_name') IS NOT DISTINCT FROM
+                    (newj->'name',newj->'active',newj->'usage',newj->'company_id',newj->'location_id',newj->'warehouse_id',newj->'removal_strategy_id',newj->'parent_path',newj->'complete_name') THEN RETURN NEW; END IF;
                 IF TG_TABLE_NAME='res_company' AND
                     (oldj-ARRAY['allocation_lock_version','write_uid','write_date']) IS NOT DISTINCT FROM
                     (newj-ARRAY['allocation_lock_version','write_uid','write_date']) THEN RETURN NEW; END IF;
