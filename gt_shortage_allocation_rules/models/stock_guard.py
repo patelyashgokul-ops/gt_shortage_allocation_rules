@@ -240,6 +240,7 @@ class MoveLine(models.Model):
         self.check_access('create')
         moves = self.env['stock.move'].browse([v['move_id'] for v in values if v.get('move_id')])
         fence_moves(moves)
+        moves._gt_enroll_new()
         with self.env.cr.savepoint(), capability('quant', holds=moves._gt_holds().ids, scopes=moves._gt_holds().scope_id):
             records = super().create(values)
             holds = records._gt_holds()
@@ -265,7 +266,8 @@ class MoveLine(models.Model):
             result = super().write(values)
             if holds and not all(permitted({'done', 'cancel', 'demand'}, h.id) for h in holds):
                 holds._assert_limit()
-                holds._native_consistency()
+                if not all(permitted({'release'}, h.id) for h in holds):
+                    holds._native_consistency()
                 for hold in holds:
                     hold._set({'last_native_reserved': hold._reserved()})
             return result

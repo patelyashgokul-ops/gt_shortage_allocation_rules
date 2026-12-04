@@ -215,7 +215,7 @@ class Hold(models.Model):
     def _assert_limit(self):
         for hold in self.sudo():
             hold._assert_identity()
-            if hold.attention:
+            if hold.attention and not permitted({'release'}, hold.id):
                 raise ValidationError('Allocation reconciliation required: '+hold.attention)
             limit = hold._authorization()+extra_authorization(hold.id)
             if hold.product_id.uom_id.compare(hold._reserved(), limit) > 0:
@@ -227,10 +227,12 @@ class Hold(models.Model):
         for scope in self.sudo().scope_id:
             quants = self.env['stock.quant'].sudo().search([('company_id', '=', scope.company_id.id),
                 ('product_id', '=', scope.product_id.id), ('location_id', 'in', scope.location_ids.ids),
-                ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)])
+                ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)], limit=20001)
             lines = self.env['stock.move.line'].sudo().search([('company_id', '=', scope.company_id.id),
                 ('product_id', '=', scope.product_id.id), ('location_id', 'in', scope.location_ids.ids),
-                ('state', 'not in', ['done', 'cancel']), ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)])
+                ('state', 'not in', ['done', 'cancel']), ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)], limit=20001)
+            if len(quants) > 20000 or len(lines) > 20000:
+                raise ValidationError('Managed reconciliation exceeds its 20,000-record bound.')
             for location in scope.location_ids:
                 physical = sum(quants.filtered(lambda q: q.location_id == location).mapped('quantity'))
                 reserved = sum(quants.filtered(lambda q: q.location_id == location).mapped('reserved_quantity'))

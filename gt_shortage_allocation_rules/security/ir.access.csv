@@ -60,3 +60,6 @@ restriction_entitlement_batch,grant source access,gt.allocation.entitlement,,r,"
 access_entitlement_user,grant read user,gt.allocation.entitlement,group_user,r,
 access_entitlement_manager,grant read manager,gt.allocation.entitlement,group_manager,r,
 access_entitlement_auditor,grant read auditor,gt.allocation.entitlement,group_auditor,r,
+access_release_wizard,manager release confirmation,gt.allocation.release.wizard,group_manager,crud,
+access_close_wizard,manager closure confirmation,gt.allocation.close.wizard,group_manager,crud,
+access_normal_wizard,manager normal stock confirmation,gt.allocation.normal.wizard,group_manager,crud,

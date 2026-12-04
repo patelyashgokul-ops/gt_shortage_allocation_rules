@@ -114,15 +114,17 @@ class Batch(models.Model):
         raise AccessError('Allocation evidence cannot be deleted.')
 
     @api.model
-    def _save_simulation(self, company, warehouse, product):
+    def _save_simulation(self, company, warehouse, product, _normal=False):
         from ..services.calculation import VERSION, canonical
         engine = self.env['gt.allocation.engine']
         engine._authorize(company)
         self.check_access('create')
         with self.env.cr.savepoint():
             result = engine._calculate(company, warehouse, product)
-            if result['shortage'] <= 0 or not result['rows']:
+            if not result['rows'] or (not _normal and result['shortage'] <= 0):
                 raise ValidationError('Only a nonempty shortage simulation can be saved. No-shortage results remain previews.')
+            if _normal and (result['shortage'] > 0 or result['unmet'] <= 0 or result['allocated'] != result['unmet']):
+                raise ValidationError('NORMAL_STOCK_RELEASE_INVALID: all eligible unmet demand must be fully coverable.')
             batch = self.create({'company_id': company.id, 'policy_id': result['policy'].id})
             batch.check_access('write')
             metrics = {k: result[k] for k in ('pool', 'outstanding', 'reserved', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'precision_residual', 'fill_rate', 'coverage', 'excluded_physical')}
