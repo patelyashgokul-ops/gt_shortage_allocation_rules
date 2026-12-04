@@ -1,0 +1,25 @@
+id,name,model_id,group_id/id,operation,domain
+restriction_priority,priority companies,gt.allocation.priority,,crud,"[('company_id', 'in', company_ids)]"
+access_priority_user,priority user,gt.allocation.priority,group_user,r,
+access_priority_manager,priority manager,gt.allocation.priority,group_manager,crud,
+access_priority_auditor,priority auditor,gt.allocation.priority,group_auditor,r,
+restriction_policy,policy companies,gt.allocation.policy,,crud,"[('company_id', 'in', company_ids)]"
+access_policy_user,policy user,gt.allocation.policy,group_user,r,
+access_policy_manager,policy manager,gt.allocation.policy,group_manager,crud,
+access_policy_auditor,policy auditor,gt.allocation.policy,group_auditor,r,
+restriction_quota,quota companies,gt.allocation.quota,,crud,"[('company_id', 'in', company_ids)]"
+access_quota_user,quota user,gt.allocation.quota,group_user,r,
+access_quota_manager,quota manager,gt.allocation.quota,group_manager,crud,
+access_quota_auditor,quota auditor,gt.allocation.quota,group_auditor,r,
+restriction_batch,batch companies,gt.allocation.batch,,crud,"[('company_id', 'in', company_ids)]"
+access_batch_user,batch user,gt.allocation.batch,group_user,cru,
+access_batch_manager,batch manager,gt.allocation.batch,group_manager,cru,
+access_batch_auditor,batch auditor,gt.allocation.batch,group_auditor,r,
+restriction_line,line companies,gt.allocation.line,,crud,"[('company_id', 'in', company_ids)]"
+access_line_user,line user,gt.allocation.line,group_user,r,
+access_line_manager,line manager,gt.allocation.line,group_manager,r,
+access_line_auditor,line auditor,gt.allocation.line,group_auditor,r,
+restriction_event,event companies,gt.allocation.event,,crud,"[('company_id', 'in', company_ids)]"
+access_event_user,event user,gt.allocation.event,group_user,r,
+access_event_manager,event manager,gt.allocation.event,group_manager,r,
+access_event_auditor,event auditor,gt.allocation.event,group_auditor,r,

@@ -6,7 +6,7 @@
     'license': 'OPL-1',
     'category': 'Inventory/Inventory',
     'depends': ['stock', 'sale_stock', 'mail'],
-    'data': ['security/security.xml', 'security/ir.model.access.csv', 'views/allocation_views.xml'],
+    'data': ['security/security.xml', 'security/ir.access.csv', 'views/allocation_views.xml'],
     'installable': True,
     'application': True,
     'post_init_hook': 'post_init_hook',

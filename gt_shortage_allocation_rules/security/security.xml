@@ -2,10 +2,4 @@
 <record id="group_user" model="res.groups"><field name="name">Allocation User</field><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
 <record id="group_manager" model="res.groups"><field name="name">Allocation Manager</field><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
 <record id="group_auditor" model="res.groups"><field name="name">Allocation Auditor</field><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
-<record id="rule_priority_company" model="ir.rule"><field name="name">Allocation priority: allowed companies</field><field name="model_id" ref="model_gt_allocation_priority"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
-<record id="rule_policy_company" model="ir.rule"><field name="name">Allocation policy: allowed companies</field><field name="model_id" ref="model_gt_allocation_policy"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
-<record id="rule_quota_company" model="ir.rule"><field name="name">Allocation quota: allowed companies</field><field name="model_id" ref="model_gt_allocation_quota"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
-<record id="rule_batch_company" model="ir.rule"><field name="name">Allocation batch: allowed companies</field><field name="model_id" ref="model_gt_allocation_batch"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
-<record id="rule_line_company" model="ir.rule"><field name="name">Allocation line: allowed companies</field><field name="model_id" ref="model_gt_allocation_line"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
-<record id="rule_event_company" model="ir.rule"><field name="name">Allocation event: allowed companies</field><field name="model_id" ref="model_gt_allocation_event"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
 </odoo>
