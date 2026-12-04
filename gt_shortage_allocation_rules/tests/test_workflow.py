@@ -595,3 +595,38 @@ class TestWorkflow(AllocationCase):
         restriction.unlink()
         batch.action_check_freshness()
         self.assertEqual(batch.state, 'stale')
+
+    def test_multicompany_approvals_with_same_product(self):
+        a = self.proposal()
+        company = self.make_company('Approved Company B')
+        wh = self.env['stock.warehouse'].search([('company_id', '=', company.id)], limit=1)
+        wh.out_type_id.reservation_method = 'manual'
+        policy = self.make_policy(wh, self.product, code='APPROVE_B')
+        policy.action_enable()
+        self.make_sale(wh, self.customer, self.product, 100)
+        self.stock_fixture(wh, self.product, 10)
+        self.manager.company_ids |= company
+        batches = self.env['gt.allocation.batch'].with_user(self.manager).with_context(allowed_company_ids=[self.env.company.id, company.id])
+        b = batches._save_simulation(company, wh, self.product)
+        a.action_submit(); b.action_submit()
+        self.wizard(a, 'approve').action_confirm(); self.wizard(b, 'approve').action_confirm()
+        self.assertEqual((a.state, b.state), ('approved', 'approved'))
+        self.assertEqual((a.approved_allocation_quantity, b.approved_allocation_quantity), (60, 10))
+        self.assertEqual(b.event_ids.company_id, company)
+        self.assertEqual(b.exception_ids.company_id, company)
+        restricted = b.with_context(allowed_company_ids=[self.env.company.id])
+        with self.assertRaises(AccessError): restricted.action_check_freshness()
+
+    def test_phase_two_review_initialization_migration(self):
+        import runpy
+        from pathlib import Path
+        batch = self.proposal()
+        original = batch.line_ids.mapped('proposed_qty')
+        batch.line_ids.sudo()._review_write({'reviewed_qty': 0})
+        migrate = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'migrations/20.0.3.0.0/post-migration.py'))['migrate']
+        self.env.flush_all()
+        migrate(self.cr, '20.0.2.0.0')
+        self.env.invalidate_all()
+        self.assertEqual(batch.line_ids.mapped('reviewed_qty'), original)
+        self.assertEqual(batch.line_ids.mapped('proposed_qty'), original)
+        self.assertFalse(batch.approved_at)
