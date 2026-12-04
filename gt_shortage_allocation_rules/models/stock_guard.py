@@ -345,7 +345,20 @@ class Quant(models.Model):
             raise AccessError('Managed quant reservations can change only through verified native move-line operations.')
         if scopes and any(q.reserved_quantity for q in self) and values.keys() & {'product_id', 'location_id', 'company_id', 'owner_id', 'package_id', 'lot_id'}:
             raise ValidationError('Resolve managed reservations before changing quant identity.')
-        return super().write(values)
+        result = super().write(values)
+        if scopes and 'quantity' in values and not permitted({'quant'}):
+            for scope in scopes:
+                holds = self.env['gt.allocation.hold'].sudo().search([
+                    ('scope_id', '=', scope.id), ('move_ids.state', 'not in', ['done', 'cancel'])], limit=20001)
+                if len(holds) > 20000:
+                    raise ValidationError('Native adjustment requires a narrower managed reconciliation scope.')
+                try:
+                    holds._native_consistency()
+                except ValidationError as exc:
+                    for hold in holds.filtered(lambda h: h.attention != str(exc)):
+                        hold._set({'attention': str(exc)})
+                    scope._audit('reservation_discrepancy', str(exc), new={'native_quant_ids': self.ids})
+        return result
 
     def unlink(self):
         if self._gt_scopes() and any(self.mapped('reserved_quantity')):

@@ -210,7 +210,11 @@ class AllocationEngine(models.AbstractModel):
             policy=[policy.id, policy.revision, policy.strategy, str(policy.effective_start), str(policy.effective_end)],
             product_configuration=[product.is_storable, product.tracking, product.active, product.uom_id.id, product.uom_id.factor, digits,
                 product.categ_id.packaging_reserve_method,
+                product.categ_id.removal_strategy_id.id,
                 sorted(product.route_ids.ids), sorted(product.categ_id.total_route_ids.ids)],
+            native_removal_strategy=self.env['stock.quant']._get_removal_strategy(product, warehouse.lot_stock_id),
+            removal_location_order=[(loc.id, loc.complete_name) for loc in all_locations]
+                if self.env['stock.quant']._get_removal_strategy(product, warehouse.lot_stock_id) == 'closest' else [],
             operation=[warehouse.delivery_steps, warehouse.company_id.id, warehouse.out_type_id.id, warehouse.out_type_id.active,
                 warehouse.out_type_id.code, warehouse.out_type_id.reservation_method,
                 warehouse.out_type_id.default_location_src_id.id, warehouse.out_type_id.default_location_dest_id.id],
