@@ -664,7 +664,7 @@ class TestOperations(AllocationCase):
         self.assertEqual(move.quantity, 60)
 
     def test_operations_removal_strategy_lifo(self):
-        category = self.product.categ_id.copy({'name': 'Verified LIFO category'})
+        category = self.env['product.category'].create({'name': 'Verified LIFO category'})
         removal = self.env[category._fields['removal_strategy_id'].comodel_name].search([('method', '=', 'lifo')], limit=1)
         self.assertTrue(removal)
         category.write({'removal_strategy_id': removal.id})
