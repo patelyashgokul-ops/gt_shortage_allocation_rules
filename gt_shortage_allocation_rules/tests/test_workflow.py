@@ -415,3 +415,170 @@ class TestWorkflow(AllocationCase):
         reject = self.wizard(replacement, 'reject'); reject.reason = 'Reject planning without changing customer demand.'
         reject.action_confirm(); self.assertEqual(before, self.native())
         self.assertFalse(any(batch.line_ids.mapped('actual_reserved_qty')))
+
+    def test_override_terminal_state_matrix(self):
+        batch = self.proposal()
+        batch.action_submit()
+        wizard = self.wizard(batch, 'override')
+        wizard.reason = 'This older override must never change terminal evidence.'
+        wizard.line_ids[0].new_qty = 20
+        class RollbackCase(Exception): pass
+        for terminal in ('approved', 'rejected', 'cancelled', 'stale'):
+            try:
+                with self.cr.savepoint():
+                    if terminal == 'approved': self.wizard(batch, 'approve').action_confirm()
+                    elif terminal == 'stale':
+                        self.stock_fixture(self.warehouse, self.product, -1)
+                        batch.action_check_freshness()
+                    else:
+                        action = self.wizard(batch, 'reject' if terminal == 'rejected' else 'cancel')
+                        action.reason = 'End the current proposal while preserving all evidence.'
+                        action.action_confirm()
+                    with self.assertRaises(ValidationError): wizard.action_confirm()
+                    self.assertEqual(batch.state, terminal)
+                    self.assertEqual(batch.line_ids.mapped('reviewed_qty'), [30, 30])
+                    raise RollbackCase()
+            except RollbackCase: self.env.invalidate_all()
+
+    def test_override_move_level_precision(self):
+        dozen = self.env.ref('uom.product_uom_dozen')
+        self.product.uom_ids |= dozen
+        for customer in (self.customer, self.other):
+            order = self.make_sale(self.warehouse, customer, self.product, 120)
+            self.delivery_moves(order).write({'uom_id': dozen.id, 'product_uom_qty': 10})
+        self.stock_fixture(self.warehouse, self.product, 60)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        # 0.01 base units is valid base precision, but not a complete move quantum.
+        with self.assertRaises(ValidationError): self.override(batch, [30.01, 29.99])
+        self.assertEqual(batch.line_ids.mapped('reviewed_qty'), [30, 30])
+
+    def test_override_quota_deviation_does_not_change_configuration(self):
+        self.policy.action_retire()
+        revision = self.env['gt.allocation.policy'].browse(self.policy.action_new_revision()['res_id'])
+        revision.strategy = 'quota'
+        self.make_quota(revision, self.customer, 50)
+        self.make_quota(revision, self.other, 50)
+        revision.action_enable()
+        batch = self.proposal()
+        batch.action_submit()
+        self.override(batch, [40, 20])
+        self.assertEqual(revision.quota_ids.mapped('percentage'), [50, 50])
+        self.assertFalse(self.customer.allocation_priority_id)
+        self.wizard(batch, 'approve').action_confirm()
+        self.assertEqual(batch.line_ids.mapped('approved_qty'), [40, 20])
+
+    def test_atomic_rollback_after_partial_write(self):
+        batch = self.proposal()
+        batch.action_submit()
+        cls = type(batch.line_ids)
+        original = cls._review_write
+        calls = []
+        def fail_second(lines, vals):
+            calls.append(lines.id)
+            if len(calls) == 2: raise ValidationError('Injected second-line persistence failure')
+            return original(lines, vals)
+        with patch.object(cls, '_review_write', fail_second):
+            with self.assertRaises(ValidationError): self.override(batch, [40, 20])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(batch.line_ids.mapped('reviewed_qty'), [30, 30])
+        self.assertEqual(batch.review_revision, 0)
+        self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'manual_override'))
+
+    def test_customer_aggregation_and_drilldown_permissions(self):
+        batch = self.proposal()
+        self.env.flush_all()
+        self.assertEqual(len(batch.customer_ids), 2)
+        self.assertEqual(sum(batch.customer_ids.mapped('proposed')), 60)
+        self.assertEqual(batch.customer_ids.mapped('order_count'), [1, 1])
+        customer = batch.customer_ids[:1]
+        self.assertEqual(customer.action_orders()['res_model'], 'sale.order')
+        records = batch.customer_ids
+        restriction = self.env['ir.access'].create({'name': 'Hide customer summary sources', 'model_id': self.env['ir.model']._get_id('sale.order'),
+            'operation': 'r', 'domain': repr([('id', 'not in', batch.source_order_ids.ids)])})
+        with self.assertRaises(AccessError): records.read(['reviewed'])
+        with self.assertRaises(AccessError): customer.action_orders()
+        restriction.unlink()
+
+    def test_cross_company_override_and_replacement_references(self):
+        batch = self.proposal()
+        batch.action_submit()
+        wizard = self.wizard(batch, 'override')
+        company = self.make_company('Override Company B')
+        wh = self.env['stock.warehouse'].search([('company_id', '=', company.id)], limit=1)
+        wh.out_type_id.reservation_method = 'manual'
+        policy = self.make_policy(wh, self.product, code='OVERRIDE_B')
+        policy.action_enable()
+        self.make_sale(wh, self.customer, self.product, 100)
+        self.stock_fixture(wh, self.product, 10)
+        foreign = self.env['gt.allocation.batch'].with_company(company)._save_simulation(company, wh, self.product)
+        self.manager.company_ids |= company
+        both = self.manager.with_context(allowed_company_ids=[self.env.company.id, company.id])
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.env['gt.allocation.override.line'].with_user(both).with_context(allowed_company_ids=[self.env.company.id, company.id]).create({
+                'wizard_id': wizard.id, 'line_id': foreign.line_ids.id, 'new_qty': 1})
+        with self.assertRaises(AccessError): batch.write({'previous_batch_id': foreign.id})
+        outsider = self.make_user('replacement_outsider')
+        with self.assertRaises(AccessError): batch.with_user(outsider).action_new_simulation()
+
+    def test_untrusted_activity_recipient(self):
+        batch = self.proposal()
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            batch.activity_schedule(P+'activity_review', user_id=self.stranger.id)
+
+    def test_wizard_scope_and_revision_forgery(self):
+        batch = self.proposal()
+        batch.action_submit()
+        for action in ('approve', 'override', 'reject', 'cancel'):
+            wizard = self.wizard(batch, action)
+            with self.assertRaises(AccessError): wizard.write({'review_revision': 100})
+            with self.assertRaises(AccessError): wizard.write({'batch_id': batch.id})
+        with self.assertRaises(AccessError):
+            self.env['gt.allocation.override.wizard'].with_user(self.manager).create({'batch_id': batch.id, 'line_ids': []})
+
+    def test_stale_policy_revision_quota_and_dates(self):
+        batch = self.proposal()
+        batch.action_submit()
+        self.policy.action_retire()
+        revision = self.env['gt.allocation.policy'].browse(self.policy.action_new_revision()['res_id'])
+        revision.strategy = 'quota'
+        self.make_quota(revision, self.customer, 80)
+        revision.action_enable()
+        batch.action_check_freshness()
+        self.assertEqual(batch.state, 'stale')
+        replacement = batch.env[batch._name].browse(batch.action_new_simulation()['res_id'])
+        self.assertEqual(replacement.policy_id, revision)
+        self.assertEqual(replacement.policy_revision_snapshot, 2)
+        self.assertEqual(batch.policy_revision_snapshot, 1)
+        self.assertFalse(replacement.approved_at)
+
+    def test_view_and_wizard_loading(self):
+        for xmlid in ('view_batch_form', 'view_batch_list', 'view_batch_search', 'view_override_wizard', 'view_approve_wizard', 'view_reject_wizard', 'view_cancel_wizard'):
+            view = self.env.ref(P+xmlid)
+            architecture = view.arch_db
+            self.assertNotIn('action_apply', architecture)
+            self.env[view.model].with_user(self.manager).get_view(view.id, view.type)
+
+    def test_forged_review_quantity_blocks_approval(self):
+        batch = self.proposal()
+        batch.action_submit()
+        # Trusted test-only corruption of the protected review value.
+        batch.line_ids[0].sudo()._review_write({'reviewed_qty': 101, 'override_reason': 'Corrupt fixture for approval boundary verification.'})
+        with self.assertRaises(ValidationError): self.wizard(batch, 'approve').action_confirm()
+        self.assertEqual(batch.state, 'submitted')
+        self.assertFalse(batch.approved_at)
+        self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'approval'))
+
+    def test_new_inaccessible_demand_never_reports_valid(self):
+        batch = self.proposal()
+        order = self.make_sale(self.warehouse, self.other, self.product, 25)
+        restriction = self.env['ir.access'].create({'name': 'Hide newly added demand', 'model_id': self.env['ir.model']._get_id('sale.order'),
+            'operation': 'r', 'domain': repr([('id', '!=', order.id)])})
+        response = batch.action_check_freshness()
+        self.assertEqual(response['tag'], 'display_notification')
+        self.assertEqual(batch.freshness, 'error')
+        self.assertFalse(batch.last_revalidation_success)
+        self.assertEqual(batch.exception_ids.code, 'ACCESS_RESTRICTED')
+        restriction.unlink()
+        batch.action_check_freshness()
+        self.assertEqual(batch.state, 'stale')

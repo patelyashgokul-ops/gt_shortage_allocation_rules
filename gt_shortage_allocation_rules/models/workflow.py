@@ -153,7 +153,11 @@ class Workflow(models.Model):
             raise ValidationError('The requested workflow transition is forbidden.')
         previous = self.state
         self._workflow_write(dict(values, state=state))
-        self._event(kind, previous, reason)
+        evidence = {'state': state, 'review_revision': self.review_revision}
+        if state == 'approved':
+            evidence.update(fingerprint=self.approval_fingerprint,
+                            lines=[{'id': l.id, 'approved_qty': l.approved_qty} for l in self.line_ids.sorted('id')])
+        self._event(kind, previous, reason, {'state': previous}, evidence)
         if state != 'submitted':
             self._close_review()
         self._notice('Allocation %s. %s' % (state, reason or 'Approval does not reserve stock.'))

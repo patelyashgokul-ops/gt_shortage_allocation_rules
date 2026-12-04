@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 import hashlib
 import json
 
-VERSION = '051.2.1'
+VERSION = '051.3.0'
 
 
 def number(value):
