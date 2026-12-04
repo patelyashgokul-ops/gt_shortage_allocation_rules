@@ -182,4 +182,5 @@ class Fence(models.AbstractModel):
 
     def _scope(self, scope):
         self._configuration([scope.company_id.id])
-        self._keys([(scope.company_id.id, scope.product_id.id, location.id) for location in scope.location_ids])
+        locations = self.env['stock.location'].sudo().search([('id', 'child_of', scope.warehouse_id.lot_stock_id.id)])
+        self._keys([(scope.company_id.id, scope.product_id.id, location.id) for location in locations])

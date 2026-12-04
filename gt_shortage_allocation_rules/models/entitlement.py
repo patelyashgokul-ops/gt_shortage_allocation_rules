@@ -89,7 +89,9 @@ class Scope(models.Model):
         wh, product = self.warehouse_id, self.product_id
         return bool(self.state == 'active' and wh.company_id == self.company_id and wh.delivery_steps == 'ship_only' and
             wh.out_type_id.active and wh.out_type_id.reservation_method == 'manual' and
-            wh.out_type_id.default_location_src_id == wh.lot_stock_id and product.is_storable and not product.tracking and
+            wh.out_type_id.default_location_src_id == wh.lot_stock_id and product.active and product.is_storable and not product.tracking and
+            product.categ_id.packaging_reserve_method != 'full' and wh.lot_stock_id in self.location_ids and
+            all(loc.active and loc.usage == 'internal' and loc.company_id == self.company_id and loc.warehouse_id == wh for loc in self.location_ids) and
             (not product.company_id or product.company_id == self.company_id))
 
     def _audit(self, kind, reason, old=None, new=None, batch=None):
