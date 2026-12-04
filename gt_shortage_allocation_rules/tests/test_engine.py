@@ -49,6 +49,9 @@ class TestEngine(AllocationCase):
     def test_warehouse_configuration(self):
         self.warehouse.out_type_id.reservation_method = 'at_confirm'
         with self.assertRaises(ValidationError): self.collect()
+        self.warehouse.out_type_id.reservation_method = 'manual'
+        self.warehouse.delivery_steps = 'pick_ship'
+        with self.assertRaises(ValidationError): self.collect()
 
     def test_archived_product(self):
         self.product.active = False
@@ -302,11 +305,29 @@ class TestEngine(AllocationCase):
         wh = self.env['stock.warehouse'].search([('company_id','=',company.id)],limit=1)
         wh.out_type_id.reservation_method = 'manual'
         policy = self.make_policy(wh,self.product,code='COMPANY_B')
+        policy.strategy = 'quota'
+        self.make_quota(policy,self.customer,100)
+        priority = self.make_priority(company,'ONLY_B')
+        self.assign_priority(self.customer,priority)
         policy.action_enable()
         self.stock_fixture(wh,self.product,1000)
         self.stock_fixture(self.warehouse,self.product,7)
-        self.assertEqual(self.collect()['pool'],7)
-        self.assertEqual(self.engine.with_company(company)._calculate(company,wh,self.product)['pool'],1000)
+        self.sale(100)
+        self.make_sale(wh,self.customer,self.product,2000)
+        result_a = self.collect()
+        result_b = self.engine.with_company(company)._calculate(company,wh,self.product)
+        self.assertEqual((result_a['pool'],result_a['unmet'],result_a['allocated']),(7,100,7))
+        self.assertEqual((result_b['pool'],result_b['unmet'],result_b['allocated']),(1000,2000,1000))
+        self.assertEqual(result_a['quotas'],{})
+        self.assertEqual(result_b['quotas'],{self.customer.id:100})
+        self.assertNotEqual(result_a['rows'][0]['priority_name'],priority.name)
+        a = self.save()
+        b = self.env['gt.allocation.batch'].with_company(company)._save_simulation(company,wh,self.product)
+        self.assertEqual(a.company_id,self.env.company)
+        self.assertEqual(b.company_id,company)
+        self.assertFalse(a.line_ids.stock_move_id & b.line_ids.stock_move_id)
+        self.assertEqual(a.event_ids.company_id,self.env.company)
+        self.assertEqual(b.event_ids.company_id,company)
         with self.assertRaises(ValidationError): self.engine._calculate(self.env.company,wh,self.product)
 
     def test_wizard_recomputes_forged_preview(self):
