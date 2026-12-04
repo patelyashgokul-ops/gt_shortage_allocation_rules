@@ -23,3 +23,7 @@ restriction_event,event companies,gt.allocation.event,,crud,"[('company_id', 'in
 access_event_user,event user,gt.allocation.event,group_user,r,
 access_event_manager,event manager,gt.allocation.event,group_manager,r,
 access_event_auditor,event auditor,gt.allocation.event,group_auditor,r,
+access_generate_user,generate user,gt.allocation.generate.wizard,group_user,crud,
+access_generate_manager,generate manager,gt.allocation.generate.wizard,group_manager,crud,
+access_preview_user,preview user,gt.allocation.preview.line,group_user,crud,
+access_preview_manager,preview manager,gt.allocation.preview.line,group_manager,crud,

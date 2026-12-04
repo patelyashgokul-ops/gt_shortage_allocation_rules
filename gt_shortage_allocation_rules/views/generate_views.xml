@@ -1,0 +1,46 @@
+<odoo>
+    <record id="view_generate_form" model="ir.ui.view">
+        <field name="name">allocation.generate.form</field>
+        <field name="model">gt.allocation.generate.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Shortage Simulation">
+                <group>
+                    <field name="company_id"/>
+                    <field name="warehouse_id" domain="[('company_id', '=', company_id)]"/>
+                    <field name="product_id" domain="[('is_storable', '=', True), ('tracking', '=', False)]"/>
+                    <field name="policy_id" readonly="1"/>
+                    <field name="strategy"/><field name="revision"/><field name="product_uom_id"/>
+                </group>
+                <group string="Read-only calculation">
+                    <field name="physical"/><field name="protected"/><field name="pool"/>
+                    <field name="outstanding"/><field name="unmet"/><field name="shortage"/>
+                    <field name="allocated"/><field name="remaining"/><field name="unused"/>
+                    <field name="fill_rate" string="Proposed additional allocation fill rate (%)"/>
+                    <field name="coverage" string="Projected fulfillment coverage (%)"/>
+                    <field name="excluded_count"/><field name="configuration_exceptions"/>
+                </group>
+                <field name="line_ids" readonly="1">
+                    <list create="false" edit="false" delete="false">
+                        <field name="commercial_partner_id"/><field name="sale_order_id"/><field name="picking_id"/>
+                        <field name="customer_priority_snapshot"/><field name="quota_percentage_snapshot"/>
+                        <field name="outstanding_demand_snapshot"/><field name="existing_reservation_snapshot"/>
+                        <field name="eligible_unmet_demand_snapshot"/><field name="proposed_qty"/>
+                        <field name="remaining_qty"/><field name="allocation_reason"/>
+                    </list>
+                </field>
+                <field name="diagnostics" readonly="1"/>
+                <footer>
+                    <button name="action_analyze" type="object" string="Analyze Shortage"/>
+                    <button name="action_calculate" type="object" string="Calculate Allocation" class="btn-primary"/>
+                    <button name="action_save" type="object" string="Save Simulation"/>
+                    <button string="Close" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_generate" model="ir.actions.act_window">
+        <field name="name">Generate Allocation</field><field name="res_model">gt.allocation.generate.wizard</field>
+        <field name="view_mode">form</field><field name="target">new</field>
+    </record>
+    <menuitem id="menu_generate" name="Generate Allocation" parent="menu_allocation" action="action_generate" groups="group_user,group_manager" sequence="1"/>
+</odoo>

@@ -3,6 +3,7 @@ from odoo import api, fields, models
 
 
 class GenerateWizard(models.TransientModel):
+    _inherit = []
     _name = 'gt.allocation.generate.wizard'
     _description = 'Analyze and Simulate Shortage'
     _check_company_auto = True
@@ -64,6 +65,7 @@ class GenerateWizard(models.TransientModel):
 
 
 class PreviewLine(models.TransientModel):
+    _inherit = []
     _name = 'gt.allocation.preview.line'
     _description = 'Transient Allocation Preview'
     wizard_id = fields.Many2one('gt.allocation.generate.wizard', required=True, ondelete='cascade')

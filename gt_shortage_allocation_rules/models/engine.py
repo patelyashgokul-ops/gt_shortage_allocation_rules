@@ -50,7 +50,7 @@ class AllocationEngine(models.AbstractModel):
                 op.reservation_method != 'manual' or op.default_location_src_id != root or op.default_location_dest_id.usage != 'customer'):
             raise ValidationError(_('Use an owned one-step outgoing customer operation with manual reservation and the warehouse stock source.'))
         locations = self._complete('stock.location', [('id', 'child_of', root.id)])
-        eligible = locations.filtered(lambda loc: loc.active and loc.usage == 'internal' and not loc.scrap_location and
+        eligible = locations.filtered(lambda loc: loc.active and loc.usage == 'internal' and
                                      loc.company_id == company and loc.warehouse_id == warehouse)
         if root not in eligible:
             raise ValidationError(_('Warehouse stock source is not an eligible internal location.'))
@@ -175,7 +175,7 @@ class AllocationEngine(models.AbstractModel):
                 sorted(product.route_ids.ids), sorted(product.categ_id.total_route_ids.ids)],
             operation=[warehouse.delivery_steps, warehouse.out_type_id.id, warehouse.out_type_id.reservation_method,
                 warehouse.out_type_id.default_location_src_id.id, warehouse.out_type_id.default_location_dest_id.id],
-            locations=[(loc.id, loc.usage, loc.active, loc.company_id.id, loc.warehouse_id.id, loc.scrap_location) for loc in all_locations],
+            locations=[(loc.id, loc.usage, loc.active, loc.company_id.id, loc.warehouse_id.id) for loc in all_locations],
             quotas=[(q.partner_id.id, number(q.percentage)) for q in quotas],
             priorities=[(p.id, p.allocation_priority_id.id, p.allocation_priority_id.sequence, p.allocation_priority_id.active) for p in partners.sorted('id')],
             quants=[(q.id, q.location_id.id, number(q.quantity), number(q.reserved_quantity), q.owner_id.id, q.package_id.id, q.lot_id.id) for q in quants],

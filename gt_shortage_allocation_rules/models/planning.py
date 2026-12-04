@@ -144,6 +144,10 @@ class Line(models.Model):
     @api.constrains('stock_move_id', 'batch_id', 'sale_order_id', 'sale_order_line_id', 'picking_id', 'commercial_partner_id', 'product_id', 'product_uom_id', 'outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
     def _validate_snapshot(self):
         quantities = ('outstanding_demand_snapshot', 'existing_reservation_snapshot', 'eligible_unmet_demand_snapshot', 'proposed_qty', 'approved_qty', 'actual_reserved_qty', 'remaining_qty')
+        for batch in self.batch_id:
+            for name in ('proposed_qty', 'approved_qty', 'actual_reserved_qty'):
+                if sum(batch.line_ids.mapped(name)) > batch.eligible_available_quantity_snapshot + 1e-8:
+                    raise ValidationError('Batch allocations cannot exceed its eligible pool.')
         for rec in self:
             batch, move = rec.batch_id, rec.stock_move_id
             move.check_access('read')
@@ -160,9 +164,6 @@ class Line(models.Model):
                     raise ValidationError('Quantities must be finite, nonnegative and use product base UoM precision.')
             if any(rec[x] > rec.eligible_unmet_demand_snapshot for x in ('proposed_qty', 'approved_qty', 'actual_reserved_qty')):
                 raise ValidationError('An allocation cannot exceed eligible unmet demand.')
-            for name in ('proposed_qty', 'approved_qty', 'actual_reserved_qty'):
-                if sum(batch.line_ids.mapped(name)) > batch.eligible_available_quantity_snapshot:
-                    raise ValidationError('Batch allocations cannot exceed its eligible pool.')
 
     @api.model_create_multi
     def create(self, vals_list):
