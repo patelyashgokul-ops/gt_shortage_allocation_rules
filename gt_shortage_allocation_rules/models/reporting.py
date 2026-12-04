@@ -201,6 +201,7 @@ class Reporting(models.AbstractModel):
                 overridden_lines=len(lines.filtered(lambda line: line.override_reason)),
                 override_difference=sum(line.reviewed_qty-line.proposed_qty for line in lines),
                 approved_activity=activity['approved_at'],
+                simulated_activity=activity['allocation_timestamp'],
                 rejected_activity=activity['rejected_at'], closed_activity=activity['closed_at'], stale_activity=activity['stale_at'],
                 proposal_coverage=ratio(sum(lines.mapped('proposed_qty')), sum(lines.mapped('eligible_unmet_demand_snapshot'))),
                 approval_coverage=ratio(sum(lines.mapped('approved_qty')), sum(lines.mapped('eligible_unmet_demand_snapshot'))),
@@ -524,7 +525,7 @@ class Reporting(models.AbstractModel):
                        expected=exception.expected_quantity, actual=exception.actual_quantity,
                        native_move=exception.stock_move_id.display_name or '',
                        responsible=(exception.company_id.allocation_reviewer_id.display_name or _('Unassigned')) if manager else _('Allocation Manager'))
-        data['historical_counts']['simulated_batches'] = sum(bool(row['proposed']) for row in data['history'])
+        data['historical_counts']['simulated_batches'] = sum(row['simulated_activity'] for row in data['history'])
         data['workflow_counts'] = {row['state']: row['count'] for row in data['workflow']}
         data['historical_actions'] = {key: self._action('gt.allocation.batch', [row['id'] for row in data['history'] if condition(row)])
             for key, condition in {
@@ -533,7 +534,7 @@ class Reporting(models.AbstractModel):
                 'override_rate': lambda r: r['approved_activity'],
                 'rejected_batches': lambda r: r['rejected_activity'],
                 'closed_batches': lambda r: r['closed_activity'],
-                'simulated_batches': lambda r: bool(r['proposed']),
+                'simulated_batches': lambda r: r['simulated_activity'],
             }.items()}
         data['released_groups'] = self._release_activity(values)
         # Scope._audit stores its event on the earliest batch when one exists.
