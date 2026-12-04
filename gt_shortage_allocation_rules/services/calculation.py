@@ -131,6 +131,10 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
                 row['redistributed'] += extra
             remaining -= extra
         c['grant'] = sum((r['allocation'] for r in c['rows']), Decimal(0))
+        c['initial_entitlement'] = c['initial']
+        c['initial'] = sum((r['initial'] for r in c['rows']), Decimal(0))
+        c['redistributed'] = sum((r['redistributed'] for r in c['rows']), Decimal(0))
+        c['rounding'] = sum((r['rounding'] for r in c['rows']), Decimal(0))
         c['outstanding'] = sum((r['outstanding'] for r in c['rows']), Decimal(0))
         c['reserved'] = sum((r['reserved'] for r in c['rows']), Decimal(0))
         c['order_count'] = len({r['order'] for r in c['rows']})
@@ -145,6 +149,8 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
             raise ValueError('Move allocation violates demand or precision invariants')
     if allocated > pool or allocated != sum((c['grant'] for c in ordered), Decimal(0)):
         raise ValueError('Customer grants do not conserve allocation stock')
+    if strategy == 'quota' and any(c['initial'] + c['redistributed'] != c['grant'] for c in ordered):
+        raise ValueError('Initial quota and redistribution do not reconcile with customer grants')
     if not all(remaining < r['step'] or r['capacity'] == r['allocation'] for r in moves):
         raise ValueError('Feasible allocation quanta remain unused')
     return dict(rows=moves, customers=ordered, pool=pool, outstanding=outstanding, reserved=reserved, unmet=demand,

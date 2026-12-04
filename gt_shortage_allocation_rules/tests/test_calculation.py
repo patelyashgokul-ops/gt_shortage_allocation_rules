@@ -83,6 +83,12 @@ class TestCalculation(TransactionCase):
         rows = self.rows((10,10))
         rows[0]['step'] = 3
         self.assertEqual(calculate(10, rows, 'proportional', 1)['allocated'], 10)
+        rows = self.rows(('.12','.12'))
+        for row in rows: row['step'] = '.12'
+        result = calculate('.12',rows,'quota','.01',{1:50,2:50})
+        self.assertEqual(self.grants(result),[Decimal('.12'),0])
+        self.assertEqual(sum(c['initial'] for c in result['customers']),0)
+        self.assertEqual(sum(c['redistributed'] for c in result['customers']),Decimal('.12'))
 
     def test_invalid_numbers(self):
         for bad in ('NaN','Infinity','-Infinity',-1,'invalid'):
