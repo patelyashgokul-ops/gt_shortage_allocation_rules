@@ -10,7 +10,7 @@
     </record>
     <template id="allocation_summary">
         <t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="company" t-value="o.company_id"/>
-            <t t-call="web.external_layout"><div class="page">
+            <t t-call="web.external_layout"><div class="page" style="font-family: 'Noto Sans CJK SC', 'Microsoft YaHei', 'DejaVu Sans', sans-serif;">
                 <h2>Shortage Allocation Summary</h2>
                 <div t-if="o.state in ('draft','simulated','submitted','stale','rejected','cancelled')" class="alert alert-warning"><strong>PROPOSAL — NOT APPROVED OR RESERVED</strong></div>
                 <div t-if="o.state == 'approved'" class="alert alert-warning"><strong>APPROVED — STOCK RESERVATION NOT YET EXECUTED</strong></div>
@@ -39,7 +39,7 @@
         </t></t>
     </template>
     <template id="customer_statement">
-        <t t-call="web.html_container"><t t-set="o" t-value="customer"/><t t-call="web.external_layout"><div class="page">
+        <t t-call="web.html_container"><t t-set="o" t-value="customer"/><t t-call="web.external_layout"><div class="page" style="font-family: 'Noto Sans CJK SC', 'Microsoft YaHei', 'DejaVu Sans', sans-serif;">
             <h2>Customer Allocation Statement</h2><p>Internal distributor management report</p>
             <p><strong>Company: </strong><span t-field="company.name"/><br/><strong>Commercial Customer: </strong><span t-field="customer.name"/><br/><strong>Generated: </strong><span t-out="context_timestamp(generated_at).strftime('%Y-%m-%d %H:%M:%S %Z')"/></p>
             <h3>Current Demand and Native Reservation Coverage</h3>
