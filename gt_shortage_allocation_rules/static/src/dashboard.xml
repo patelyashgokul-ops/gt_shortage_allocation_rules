@@ -3,7 +3,7 @@
         <div class="gt_allocation_chart"><canvas t-ref="this.chart.ref" role="img" t-att-aria-label="this.props.title"/></div>
     </t>
     <t t-name="gt_shortage_allocation_rules.Dashboard">
-        <div class="gt_allocation_dashboard h-100 overflow-auto p-3 p-md-4">
+        <div class="o_action gt_allocation_dashboard h-100 overflow-auto p-3 p-md-4">
             <header class="d-flex flex-wrap justify-content-between gap-2 mb-3">
                 <div><h1>Shortage Allocation Control Center</h1><p class="text-muted">Current inventory and historical allocation activity</p></div>
                 <div class="d-flex gap-2 align-items-start">
@@ -19,10 +19,10 @@
                         <option t-foreach="this.state.options[filter.source]" t-as="option" t-key="option.id" t-att-value="option.id"><t t-out="option.name"/></option>
                     </select>
                 </label>
-                <label class="form-label">Strategy<select class="form-select" t-on-change="(ev) =&gt; this.changeFilter('strategy', ev)"><option value="">All</option><option value="priority">Priority</option><option value="quota">Quota</option><option value="proportional">Proportional</option></select></label>
-                <label class="form-label">Workflow State (batch queues)<select class="form-select" t-on-change="(ev) =&gt; this.changeFilter('state', ev)"><option value="">All</option><option value="simulated">Simulated</option><option value="submitted">Submitted</option><option value="approved">Approved</option><option value="applied">Applied</option><option value="stale">Stale</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option><option value="closed">Closed</option></select></label>
-                <label class="form-label">Historical From<input type="date" class="form-control" t-on-change="(ev) =&gt; this.changeFilter('date_from', ev)"/></label>
-                <label class="form-label">Historical To<input type="date" class="form-control" t-on-change="(ev) =&gt; this.changeFilter('date_to', ev)"/></label>
+                <label class="form-label">Strategy<select class="form-select" t-on-change="(ev) =&gt; this.changeFilter('strategy', ev)" t-att-value="this.state.filters.strategy || ''"><option value="">All</option><option value="priority">Priority</option><option value="quota">Quota</option><option value="proportional">Proportional</option></select></label>
+                <label class="form-label">Workflow State (batch queues)<select class="form-select" t-on-change="(ev) =&gt; this.changeFilter('state', ev)" t-att-value="this.state.filters.state || ''"><option value="">All</option><option value="simulated">Simulated</option><option value="submitted">Submitted</option><option value="approved">Approved</option><option value="applied">Applied</option><option value="stale">Stale</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option><option value="closed">Closed</option></select></label>
+                <label class="form-label">Historical From<input type="date" class="form-control" t-on-change="(ev) =&gt; this.changeFilter('date_from', ev)" t-att-value="this.state.filters.date_from || ''"/></label>
+                <label class="form-label">Historical To<input type="date" class="form-control" t-on-change="(ev) =&gt; this.changeFilter('date_to', ev)" t-att-value="this.state.filters.date_to || ''"/></label>
             </section>
             <p class="small text-muted">Dates affect historical activity only. Customer and priority filters affect customer analysis and historical lines; stock pool and shortage always cover the complete managed scope. Live stock can change after refresh.</p>
             <p t-if="this.state.options?.customer_limit" class="alert alert-info">Customer selector shows the first 200 authorized commercial contacts. Use native customer search for additional contacts.</p>
