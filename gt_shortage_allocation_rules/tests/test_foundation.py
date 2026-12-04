@@ -46,3 +46,50 @@ class TestFoundation(TransactionCase):
 
     def test_auditor(self):
         with self.assertRaises(AccessError): self.env['gt.allocation.policy'].with_user(self.auditor).create({'name': 'Forbidden'})
+
+    def test_enabled_revision(self):
+        policy = self.policy().with_user(self.manager)
+        policy.action_enable()
+        with self.assertRaises(AccessError): policy.write({'strategy': 'quota'})
+        policy.action_retire()
+        action = policy.action_new_revision()
+        self.assertEqual(self.env['gt.allocation.policy'].browse(action['res_id']).revision, 2)
+
+    def test_overlap(self):
+        self.policy().with_user(self.manager).action_enable()
+        other = self.policy(code='OTHER')
+        with self.assertRaises(ValidationError), self.cr.savepoint(): other.with_user(self.manager).action_enable()
+
+    def test_priority(self):
+        model = self.env['gt.allocation.priority']
+        rec = model.create({'name': 'Test', 'code': 'TEST'})
+        with self.assertRaises(ValidationError), self.cr.savepoint(): rec.sequence = -1
+        with self.assertRaises(AccessError): rec.unlink()
+
+    def test_child_quota(self):
+        child = self.env['res.partner'].create({'name': 'Child', 'parent_id': self.customer.id})
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.env['gt.allocation.quota'].create({'policy_id': self.policy().id, 'partner_id': child.id, 'percentage': 10})
+
+    def test_invalid_percentages(self):
+        policy = self.policy()
+        for value in [0, -1, 101, float('inf'), float('nan'), 1.123]:
+            with self.assertRaises(ValidationError), self.cr.savepoint():
+                self.env['gt.allocation.quota'].create({'policy_id': policy.id, 'partner_id': self.customer.id, 'percentage': value})
+
+    def test_cross_company_batch(self):
+        company = self.env['res.company'].create({'name': 'Allocation Company B'})
+        with self.assertRaises(AccessError):
+            self.env['gt.allocation.batch'].with_user(self.manager).create({'company_id': company.id, 'policy_id': self.policy().id})
+
+    def test_no_line_forgery(self):
+        with self.assertRaises(AccessError): self.env['gt.allocation.line'].create({'actual_reserved_qty': 100})
+
+    def test_stock_smoke(self):
+        move = self.env['stock.move'].create({'name': 'Unmanaged Smoke', 'product_id': self.product.id, 'product_uom_qty': 2, 'uom_id': self.product.uom_id.id, 'location_id': self.warehouse.lot_stock_id.id, 'location_dest_id': self.env.ref('stock.stock_location_customers').id})
+        self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 5)
+        move._action_confirm()
+        move._action_assign()
+        self.assertEqual(move.quantity, 2)
+        move._do_unreserve()
+        self.assertEqual(move.quantity, 0)
