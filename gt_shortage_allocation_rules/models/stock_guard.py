@@ -78,17 +78,20 @@ class Move(models.Model):
                     self.env['stock.location'].browse(value.get('location_dest_id'))):
                 raise ValidationError('Managed customer deliveries cannot include unattributed extra product moves. Use confirmed sales demand.')
         self.env['gt.allocation.stock.fence']._keys([(v.get('company_id') or self.env.company.id, v.get('product_id'), v.get('location_id')) for v in values])
-        records = super().create(values)
-        for move, hold_id in zip(records, lineage):
-            if hold_id:
-                hold = self.env['gt.allocation.hold'].sudo().browse(hold_id)
-                if (not permitted({'done', 'enroll'}, hold_id) or move.company_id != hold.company_id or
-                        move.product_id != hold.product_id or move.sale_line_id != hold.sale_line_id):
-                    raise AccessError('Backorder lineage must retain its original company, product and sales demand.')
-                with capability('enroll', holds=[hold_id]):
-                    move.sudo().write({'gt_allocation_hold_id': hold_id})
-        records._gt_enroll_new()
-        return records
+        with self.env.cr.savepoint():
+            records = super().create(values)
+            for move, hold_id in zip(records, lineage):
+                if not move.sale_line_id and self._gt_unattributed(move.picking_id, move.product_id, move.location_dest_id):
+                    raise ValidationError('Managed customer delivery requires attributable confirmed sales demand.')
+                if hold_id:
+                    hold = self.env['gt.allocation.hold'].sudo().browse(hold_id)
+                    if (not permitted({'done', 'enroll'}, hold_id) or move.company_id != hold.company_id or
+                            move.product_id != hold.product_id or move.sale_line_id != hold.sale_line_id):
+                        raise AccessError('Backorder lineage must retain its original company, product and sales demand.')
+                    with capability('enroll', holds=[hold_id]):
+                        move.sudo().write({'gt_allocation_hold_id': hold_id})
+            records._gt_enroll_new()
+            return records
 
     def write(self, values):
         fence_moves(self)
@@ -400,7 +403,8 @@ class SaleLine(models.Model):
     def write(self, values):
         fence_moves(self.move_ids)
         held = self.move_ids._gt_holds()
-        if held and values.keys() & {'product_id', 'order_id', 'product_uom_id', 'route_ids'} and any(h._authorization() for h in held):
+        if held and values.keys() & {'product_id', 'order_id', 'product_uom_id', 'route_ids'} and any(
+                h._authorization() or h.entitlement_ids or h.move_ids.filtered(lambda m: m.state == 'done') for h in held):
             raise ValidationError('Resolve managed authorization before changing sales demand identity.')
         with self.env.cr.savepoint():
             if held and 'product_uom_qty' in values:
@@ -439,7 +443,8 @@ class SaleOrder(models.Model):
         moves = self.order_line.move_ids
         fence_moves(moves)
         holds = moves._gt_holds()
-        if holds and values.keys() & {'company_id', 'warehouse_id', 'partner_id', 'partner_shipping_id'} and any(h._authorization() for h in holds):
+        if holds and values.keys() & {'company_id', 'warehouse_id', 'partner_id', 'partner_shipping_id'} and any(
+                h._authorization() or h.entitlement_ids or h.move_ids.filtered(lambda m: m.state == 'done') for h in holds):
             raise ValidationError('Resolve managed reservations before changing customer, company or warehouse.')
         result = super().write(values)
         if holds and values.keys() & {'company_id', 'warehouse_id', 'partner_id', 'partner_shipping_id', 'state'}:
