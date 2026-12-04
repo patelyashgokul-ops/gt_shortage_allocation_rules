@@ -216,12 +216,13 @@ class TestStockExecution(AllocationCase):
         with self.assertRaises(AccessError):
             self.probe(batch.with_context(allowed_company_ids=[other_company.id]))
 
-    def test_native_mixed_ownership_refused(self):
+    def test_native_mixed_ownership_excluded(self):
         self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 5, owner_id=self.other)
         batch = self.approved()
         native = self.native()
-        with self.assertRaisesRegex(ValidationError, 'Mixed ownership'):
-            self.probe(batch)
+        evidence = self.probe(batch)
+        self.assertEqual(float(evidence['actual_total']), 60)
+        self.assertTrue(all(not row['owner'] for row in evidence['after']['lines'].values()))
         self.assertEqual(native, self.native())
 
     def test_native_probe_is_not_rpc_callable(self):
@@ -229,20 +230,21 @@ class TestStockExecution(AllocationCase):
         with self.assertRaises((AccessError, AttributeError)):
             call_kw(service, '_probe', [], {})
 
-    def test_apply_blocker_durable_and_idempotent(self):
+    def test_apply_verified_and_idempotent(self):
         batch = self.approved()
         native = self.native()
         wizard = self.wizard(batch, 'apply')
         self.assertEqual(wizard.approval_fingerprint, batch.approval_fingerprint)
         for _ in range(2):
             response = wizard.action_confirm()
-            self.assertEqual(response['params']['type'], 'warning')
-        self.assertEqual(batch.execution_status, 'blocked')
-        self.assertEqual(batch.state, 'approved')
-        self.assertEqual(native, self.native())
+            self.assertEqual(response['params']['type'], 'success')
+        self.assertEqual(batch.execution_status, 'applied')
+        self.assertEqual(batch.state, 'applied')
+        self.assertEqual(batch.actual_reserved_quantity, 60)
+        self.assertEqual([q['quantity'] for q in native[0]], [q['quantity'] for q in self.native()[0]])
         self.assertEqual(len(batch.event_ids.filtered(lambda e: e.event_type == 'execution_requested')), 1)
-        self.assertEqual(len(batch.event_ids.filtered(lambda e: e.event_type == 'execution_blocked')), 1)
-        self.assertEqual(len(batch.exception_ids.filtered(lambda e: e.code == 'PHASE4_RELEASE_BLOCKED')), 1)
+        self.assertEqual(len(batch.event_ids.filtered(lambda e: e.event_type == 'allocation_execution')), 1)
+        self.assertEqual(len(batch.entitlement_ids), 2)
 
     def test_apply_unauthorized_manager_actions(self):
         batch = self.approved()
@@ -268,9 +270,9 @@ class TestStockExecution(AllocationCase):
     def test_apply_forged_context_cannot_enable_execution(self):
         batch = self.approved()
         native = self.native()
-        wizard = self.wizard(batch.with_context(allocation_execution=True, skip_allocation=True,
-            bypass_reservation=True, execution_verified=True), 'apply')
-        wizard.action_confirm()
+        with self.assertRaises(AccessError):
+            self.wizard(batch.with_user(self.operator).with_context(allocation_execution=True, skip_allocation=True,
+                bypass_reservation=True, execution_verified=True), 'apply')
         self.assertEqual(batch.state, 'approved')
         self.assertEqual(native, self.native())
 
@@ -286,20 +288,22 @@ class TestStockExecution(AllocationCase):
         self.assertEqual(native, self.native())
         self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'allocation_execution'))
 
-    def test_apply_audit_failure_rolls_back_blocker(self):
+    def test_apply_audit_failure_rolls_back_execution(self):
         batch = self.approved()
         wizard = self.wizard(batch, 'apply')
         original = type(batch)._event
         def event(record, kind, *args, **kwargs):
-            if kind == 'execution_blocked':
+            if kind == 'allocation_execution':
                 raise ValidationError('Injected audit persistence failure')
             return original(record, kind, *args, **kwargs)
         with patch.object(type(batch), '_event', event):
-            with self.assertRaisesRegex(ValidationError, 'audit persistence'):
-                wizard.action_confirm()
-        self.assertEqual(batch.execution_status, 'unavailable')
+            result = wizard.action_confirm()
+        self.assertEqual(result['params']['type'], 'warning')
+        self.assertEqual(batch.execution_status, 'blocked')
+        self.assertEqual(batch.state, 'approved')
+        self.assertFalse(batch.entitlement_ids)
         self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'execution_requested'))
-        self.assertFalse(batch.exception_ids.filtered(lambda e: e.code == 'PHASE4_RELEASE_BLOCKED'))
+        self.assertTrue(batch.exception_ids.filtered(lambda e: e.code == 'NATIVE_RESERVATION_FAILED'))
 
     def test_native_verifier_detects_protected_corruption(self):
         batch = self.approved()
@@ -359,8 +363,9 @@ class TestStockExecution(AllocationCase):
     def test_context_defaults_cannot_resolve_execution_blocker(self):
         batch = self.approved().with_context(default_resolved=True, default_resolved_by=self.manager.id,
             default_resolved_at='2020-01-01 00:00:00', default_resolution_notes='forged')
-        self.wizard(batch, 'apply').action_confirm()
-        exception = batch.exception_ids.filtered(lambda e: e.code == 'PHASE4_RELEASE_BLOCKED')
+        with patch.object(type(batch), '_execute_native', side_effect=ValidationError('Native failure injected')):
+            self.wizard(batch, 'apply').action_confirm()
+        exception = batch.exception_ids.filtered(lambda e: e.code == 'NATIVE_RESERVATION_FAILED')
         self.assertTrue(exception)
         self.assertFalse(exception.resolved)
         self.assertFalse(exception.resolved_by)
@@ -400,20 +405,18 @@ class TestStockExecution(AllocationCase):
         for move_id, expectation in expectations.items():
             self.assertEqual(float(evidence['actual_by_move'][str(move_id)]), expectation['grant'])
         self.assertEqual(self.native(), before)
-        self.wizard(batch, 'apply').action_confirm()
-        self.assertEqual(batch.execution_status, 'blocked')
+        self.assertEqual(batch.state, 'approved')
         self.assertEqual(batch.actual_reserved_quantity, 0)
         logging.getLogger(__name__).info('PHASE4_DISTRIBUTOR_DIAGNOSTIC %s', json.dumps(dict(
             physical=700, protected=100, unmet=900, approved=600, diagnostic_native_increment=600,
             diagnostic_total_reserved=700, diagnostic_pending=300, committed=False,
             actual_managed_applied=0, actual_reservations_after_rollback=100,
-            expected_by_move=expectations, full_end_to_end='blocked at committing Apply')))
+            expected_by_move=expectations, full_end_to_end='covered by TestOperations.test_operations_distributor_end_to_end')))
 
     def test_native_500_move_diagnostic_performance(self):
         self.policy.action_retire()
         policy = self.env['gt.allocation.policy'].browse(self.policy.action_new_revision()['res_id'])
         policy.strategy = 'priority'
-        policy.action_enable()
         customers = self.env['res.partner'].create([{'name': 'P4 Scale '+str(i)} for i in range(100)])
         orders = self.env['sale.order'].create([{'partner_id': p.id, 'warehouse_id': self.warehouse.id,
             'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 10}) for _ in range(2+j)]}
@@ -426,6 +429,7 @@ class TestStockExecution(AllocationCase):
         self.stock_fixture(self.warehouse, self.product, 200)
         self.env['stock.quant']._update_available_quantity(self.product, child, 200)
         moves[:20]._action_assign(force_qty=5)
+        policy.action_enable()
         batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         batch.action_submit()
         # Priority naturally selects a realistic subset. All 500 planning rows
@@ -443,3 +447,17 @@ class TestStockExecution(AllocationCase):
             diagnostic_seconds=elapsed, diagnostic_queries=count,
             includes_source_revalidation_locks_reservation_verification_and_rollback=True,
             committing_execution=False, reconciliation_measurement='blocked')))
+        start, queries = time.perf_counter(), sql_db.sql_counter
+        self.wizard(batch, 'apply').action_confirm()
+        execution_seconds, execution_queries = time.perf_counter()-start, sql_db.sql_counter-queries
+        self.assertEqual(batch.state, 'applied')
+        self.assertEqual(batch.actual_reserved_quantity, 300)
+        self.assertEqual(sum(moves.mapped('quantity')), 400)
+        start, queries = time.perf_counter(), sql_db.sql_counter
+        batch.action_reconcile()
+        reconciliation_seconds, reconciliation_queries = time.perf_counter()-start, sql_db.sql_counter-queries
+        logging.getLogger(__name__).info('PHASE4_EXECUTION_PERFORMANCE %s', json.dumps(dict(
+            customers=100, orders=200, planning_moves=500, locations=2, protected_moves=20,
+            native_reservation_calls=len(batch.entitlement_ids), actual_additional=300, actual_total_reserved=400,
+            execution_seconds=execution_seconds, execution_queries=execution_queries,
+            reconciliation_seconds=reconciliation_seconds, reconciliation_queries=reconciliation_queries)))
