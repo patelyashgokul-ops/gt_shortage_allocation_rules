@@ -1,4 +1,4 @@
-# Copyright 2026 Golok Technology
+﻿# Copyright 2026 Golok Technology
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from .workflow import reason_text
@@ -101,7 +101,7 @@ class Approve(models.TransientModel):
     _description = 'Confirm Allocation Approval'
 
     acknowledge_unused = fields.Boolean(string='I acknowledge the intentionally unused allocation capacity')
-    pool = fields.Float(related='batch_id.eligible_available_quantity_snapshot', compute_sudo=False)
+    eligible_pool = fields.Float(related='batch_id.eligible_available_quantity_snapshot', compute_sudo=False)
     proposed = fields.Float(related='batch_id.proposed_allocation_quantity', compute_sudo=False)
     reviewed = fields.Float(related='batch_id.reviewed_allocation_quantity', compute_sudo=False)
     remaining = fields.Float(related='batch_id.reviewed_remaining', compute_sudo=False)
@@ -151,3 +151,4 @@ class Cancel(models.TransientModel):
         batch._transition('cancelled', 'cancellation', reason, cancellation_reason=reason,
             cancelled_by=self.env.uid, cancelled_at=fields.Datetime.now(), cancelled_from=batch.state)
         return batch._notification('Allocation planning cancelled. Stock reservations are unchanged.')
+

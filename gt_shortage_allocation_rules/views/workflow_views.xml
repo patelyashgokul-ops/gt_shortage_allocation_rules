@@ -128,7 +128,7 @@
         <group>
           <field name="batch_id"/>
           <field name="review_revision"/>
-          <field name="pool"/>
+          <field name="eligible_pool"/>
           <field name="proposed"/>
           <field name="reviewed"/>
           <field name="variance"/>
