@@ -86,7 +86,7 @@ class Policy(models.Model):
                 raise ValidationError('Invalid revision or effective date range.')
             if rec.warehouse_id.company_id != rec.company_id:
                 raise ValidationError('Warehouse must belong to the policy company.')
-            if not rec.product_id.is_storable or rec.product_id.tracking != 'none':
+            if not rec.product_id.is_storable or rec.product_id.tracking:
                 raise ValidationError('Only untracked inventory products are supported.')
             if rec.status == 'enabled':
                 wh = rec.warehouse_id

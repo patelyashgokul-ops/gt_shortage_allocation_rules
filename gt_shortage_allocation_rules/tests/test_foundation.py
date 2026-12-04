@@ -8,7 +8,7 @@ class TestFoundation(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.product = cls.env['product.product'].create({'name': 'Allocation Test Product', 'is_storable': True, 'tracking': 'none'})
+        cls.product = cls.env['product.product'].create({'name': 'Allocation Test Product', 'is_storable': True, 'tracking': False})
         cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.env.company.id)], limit=1)
         cls.warehouse.out_type_id.reservation_method = 'manual'
         cls.customer = cls.env['res.partner'].create({'name': 'Allocation Test Customer'})
