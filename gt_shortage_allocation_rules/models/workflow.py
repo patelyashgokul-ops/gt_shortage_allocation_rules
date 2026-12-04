@@ -108,6 +108,8 @@ class Workflow(models.Model):
         self.check_access('read')
         self.check_access('write')
         user = self.env.user
+        if not user.active or user.share:
+            raise AccessError('An active internal allocation user is required.')
         is_manager = user.has_group(PREFIX + 'group_manager')
         if not is_manager and (manager or not user.has_group(PREFIX + 'group_user')):
             raise AccessError('An authorized Allocation Manager is required.' if manager else 'Allocation User or Manager required.')
@@ -185,7 +187,7 @@ class Workflow(models.Model):
 
     def _close_review(self):
         # Bounded elevation only for this batch's dedicated review activity.
-        self.sudo().with_context(mail_activity_automation_skip=False).activity_feedback([REVIEW_ACTIVITY], feedback='Allocation review ended.')
+        self.sudo().with_context(mail_activity_automation_skip=False).activity_feedback([REVIEW_ACTIVITY], feedback='Allocation review ended.', only_automated=False)
 
     def _event(self, kind, previous, reason=None, old=None, new=None):
         return self.env['gt.allocation.event']._record_event(self, kind, previous, self.state, reason, old, new)
@@ -316,7 +318,9 @@ class Workflow(models.Model):
         reviewer = self.company_id.sudo().allocation_reviewer_id
         eligible = reviewer and reviewer.has_group(PREFIX + 'group_manager') and self._eligible_recipient(reviewer)
         if eligible:
-            self.with_context(mail_activity_automation_skip=False).activity_schedule(REVIEW_ACTIVITY, user_id=reviewer.id, summary='Review shortage allocation')
+            activity_type = self.env.ref(REVIEW_ACTIVITY)
+            if not self.activity_ids.filtered(lambda a: a.activity_type_id == activity_type and a.user_id == reviewer):
+                self.with_context(mail_activity_automation_skip=False).activity_schedule(REVIEW_ACTIVITY, user_id=reviewer.id, summary='Review shortage allocation')
         else:
             self._exception('REVIEWER_NOT_CONFIGURED', 'Configure an eligible company review manager. Managers can use the Awaiting Approval queue.', 'warning')
         return self._notification('Submitted for manager review.' if eligible else 'Submitted. Configure an eligible company review manager or use the Awaiting Approval queue.', not eligible)
