@@ -42,7 +42,7 @@ export class AllocationDashboard extends Component {
         this.notification = useService("notification");
         this.latest = new LatestRequest();
         this.state = proxy({ loading: true, error: "", data: null, options: null,
-            tab: "live", filters: {}, exporting: false });
+            tab: this.props.action.params?.tab || "live", filters: {}, exporting: false });
         this.tabs = [
             { key: "live", label: _t("Shortage Analysis") },
             { key: "customers", label: _t("Customer Allocation") },

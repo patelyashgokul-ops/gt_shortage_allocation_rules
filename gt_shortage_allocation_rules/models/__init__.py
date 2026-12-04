@@ -13,3 +13,4 @@ from . import config_fence
 from . import operation_wizards
 from . import reporting
 from . import pdf_reports
+from . import performance_report
