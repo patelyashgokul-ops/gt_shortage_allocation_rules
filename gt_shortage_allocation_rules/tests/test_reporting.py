@@ -169,6 +169,8 @@ class TestReporting(AllocationCase):
         self.apply(batch)
         move = batch.line_ids[0].stock_move_id.with_user(self.manager)
         self.deliver(move, 10)
+        unassigned = self.report()
+        self.assertFalse(any(row['status_code'] == 'drift' for row in unassigned['reconciliation']))
         # Native completion alone does not assign the new child. Reserve it
         # through the protected native assignment path before testing coverage.
         move.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))._action_assign()

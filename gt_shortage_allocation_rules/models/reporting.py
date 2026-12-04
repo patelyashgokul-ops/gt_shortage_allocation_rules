@@ -294,9 +294,22 @@ class Reporting(models.AbstractModel):
             if values['customer_id'] and partner != values['customer_id']:
                 continue
             remaining = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
-            status = _('Closed') if batch.state == 'closed' else _('Requires Review') if hold.attention else _('Authorization Exhausted') if not remaining else _('Pending Fulfillment')
-            if remaining and current.get(grant.id, 0) < remaining:
-                status = _('Reservation Drift')
+            reserved = hold._reserved()
+            unexplained = (hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 or
+                ('Unexplained native reservation reduction' in (hold.attention or '') and
+                 hold.product_id.uom_id.compare(reserved, hold._authorization()) < 0))
+            if batch.state == 'closed':
+                status_code, status = 'closed', _('Closed')
+            elif unexplained:
+                status_code, status = 'drift', _('Reservation Drift')
+            elif hold.attention:
+                status_code, status = 'review', _('Requires Review')
+            elif not remaining:
+                status_code, status = 'exhausted', _('Authorization Exhausted')
+            elif hold.product_id.uom_id.compare(current.get(grant.id, 0), remaining) < 0:
+                status_code, status = 'pending', _('Pending Fulfillment')
+            else:
+                status_code, status = 'reconciled', _('Reconciled')
             rows.append(dict(id=grant.id, reference=batch.name, execution=grant.execution_reference,
                 company=batch.company_id.display_name, warehouse=batch.warehouse_id.display_name,
                 product=batch.product_id.display_name, uom=batch.product_uom_id.display_name,
@@ -304,7 +317,7 @@ class Reporting(models.AbstractModel):
                 original_move=hold.root_move_id.id, current_moves=', '.join(str(m.id) for m in hold.move_ids if m.state not in ('done', 'cancel')),
                 approved=line.approved_qty, applied=grant.applied_qty, reserved=current.get(grant.id, 0),
                 delivered=grant.consumed_qty, released=grant.released_qty, cancelled=grant.cancelled_qty,
-                remaining=remaining, status=status, reason=hold.attention or '', batch_id=batch.id))
+                remaining=remaining, status=status, status_code=status_code, reason=hold.attention or '', batch_id=batch.id))
         return rows
 
     @api.model
@@ -340,7 +353,7 @@ class Reporting(models.AbstractModel):
             advice=_('Resolve the underlying condition through its controlled workflow.'), oldest='',
             action=service._action('gt.allocation.exception', unresolved.ids)))
         reconciliation = service._reconciliation(batches, values)
-        drift_ids = list({row['batch_id'] for row in reconciliation if row['status'] == _('Reservation Drift')})
+        drift_ids = list({row['batch_id'] for row in reconciliation if row['status_code'] == 'drift'})
         queues.append(dict(key='drift', label=_('Reservation Drift Cases'), count=len(drift_ids),
             advice=_('Review native reservations and existing entitlement reconciliation.'), oldest='',
             action=service._action('gt.allocation.batch', drift_ids)))
