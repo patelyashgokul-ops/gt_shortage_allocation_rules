@@ -63,6 +63,10 @@ class Scope(models.Model):
         scope = self.sudo().search([('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),
                                    ('product_id', '=', policy.product_id.id)], limit=1)
         if scope and scope.state == 'active':
+            if scope.policy_id != policy:
+                scope._set({'policy_id': policy.id})
+                scope._audit('operational_reconciliation', 'Current planning revision updated; existing managed baselines and grants retained.',
+                             new={'policy_id': policy.id})
             return scope
         locations = self.env['stock.location'].sudo().search([('id', 'child_of', policy.warehouse_id.lot_stock_id.id),
             ('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),

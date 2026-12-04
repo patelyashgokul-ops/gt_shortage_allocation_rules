@@ -444,7 +444,7 @@ class Workflow(models.Model):
         self._authorize_workflow(manager=True)
         self._require_state('approved')
         if self.approval_fingerprint != self._approval_digest() or self.approval_review_revision != self.review_revision or any(l.approved_qty != l.reviewed_qty for l in self.line_ids):
-            raise ValidationError('Approval evidence integrity failed.')
+            raise ValidationError('APPROVAL_INTEGRITY_FAILED: Approval evidence integrity failed.')
         return True
 
     def action_new_simulation(self):
