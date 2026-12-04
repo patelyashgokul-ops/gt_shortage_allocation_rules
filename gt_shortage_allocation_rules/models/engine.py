@@ -1,12 +1,20 @@
 # Copyright 2026 Golok Technology
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from math import lcm
 from fractions import Fraction
 
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import SQL
-from ..services.calculation import VERSION, calculate, canonical, fingerprint, number
+from ..services.calculation import VERSION, calculate, canonical, fingerprint, number as _number
+
+
+def number(value):
+    """Translate pure numeric validation at the native-source boundary."""
+    try:
+        return _number(value)
+    except ValueError as exc:
+        raise ValidationError(_('Invalid stock or demand quantity: %s. Reconcile the source record before calculating.', str(exc))) from exc
 
 
 class AllocationEngine(models.AbstractModel):
@@ -202,7 +210,7 @@ class AllocationEngine(models.AbstractModel):
             moves=move_inputs, rows=[{k:v for k,v in r.items() if k != 'priority_name'} for r in rows])
         try:
             result = calculate(pool, rows, policy.strategy, quantum, {q.partner_id.id: q.percentage for q in quotas})
-        except (ValueError, AssertionError) as exc:
+        except (ValueError, DecimalException, OverflowError) as exc:
             raise ValidationError(_('Allocation validation failed: %s', str(exc))) from exc
         result.update(policy=policy, physical=physical, protected=protected,
             excluded_physical=sum((number(q.quantity) for q in quants - eligible_quants), Decimal(0)),

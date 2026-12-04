@@ -228,6 +228,15 @@ class TestEngine(AllocationCase):
         self.env.invalidate_all()
         with self.assertRaises(ValidationError): self.collect()
 
+    def test_invalid_native_numeric(self):
+        self.stock_fixture(self.warehouse,self.product,50)
+        quant = self.env['stock.quant'].search([('product_id','=',self.product.id)])
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE stock_quant SET quantity='NaN'::numeric WHERE id=%s",[quant.id])
+        self.env.invalidate_all()
+        with self.assertRaisesRegex(ValidationError,'Invalid stock or demand quantity'):
+            self.collect()
+
     def test_product_types_and_routes(self):
         self.product.tracking = 'lot'
         with self.assertRaises(ValidationError): self.collect()
