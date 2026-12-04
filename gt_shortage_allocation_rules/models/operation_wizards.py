@@ -1,5 +1,6 @@
 # Copyright 2026 Golok Technology
 import math
+from decimal import Decimal
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
@@ -8,6 +9,13 @@ from psycopg2.errors import SerializationFailure, DeadlockDetected
 from .planning import trusted_defaults
 from .stock_fence import capability
 from .workflow import reason_text
+
+
+def exact_native_quantity(unit, value):
+    """compare(value, round(value)) cannot validate representation: both round."""
+    digits = unit.env['decimal.precision'].precision_get('Product Unit')
+    tolerance = Decimal(1).scaleb(-digits)*Decimal('0.000001')
+    return abs(Decimal(str(value))-Decimal(str(unit.round(value)))) <= tolerance
 
 
 class CloseWizard(models.TransientModel):
@@ -91,9 +99,9 @@ class ReleaseWizard(models.TransientModel):
         if grant.batch_id != batch or grant.company_id != batch.company_id:
             raise AccessError('Select an entitlement belonging to this authorized batch.')
         quantity, reason = self.quantity, reason_text(self.reason)
-        if not math.isfinite(quantity) or quantity <= 0 or batch.product_id.uom_id.compare(quantity, grant.remaining_qty) > 0:
+        if not math.isfinite(quantity) or batch.product_id.uom_id.compare(quantity, 0) <= 0 or batch.product_id.uom_id.compare(quantity, grant.remaining_qty) > 0:
             raise ValidationError('Release a finite positive quantity within remaining entitlement.')
-        if batch.product_id.uom_id.compare(quantity, batch.product_id.uom_id.round(quantity)):
+        if not exact_native_quantity(batch.product_id.uom_id, quantity):
             raise ValidationError('Release quantity must respect native base UoM precision.')
         hold = grant.hold_id.sudo()
         hold._assert_identity()
@@ -123,7 +131,7 @@ class ReleaseWizard(models.TransientModel):
                     if not take:
                         continue
                     amount = batch.product_id.uom_id._compute_quantity(take, line.uom_id, round=False)
-                    if line.uom_id.compare(amount, line.uom_id.round(amount)):
+                    if not exact_native_quantity(line.uom_id, amount):
                         raise ValidationError('This exact release is not representable in the native reservation UoM.')
                     line.write({'quantity': line.quantity-amount})
                     remaining -= take
@@ -155,8 +163,8 @@ class ReleaseWizard(models.TransientModel):
         hold = hold.sudo()
         quantity, reason = self.quantity, reason_text(self.reason)
         unit = scope.product_id.uom_id
-        if (self.retire_missing or not math.isfinite(quantity) or quantity <= 0 or
-                unit.compare(quantity, hold._protected_remaining()) > 0 or unit.compare(quantity, unit.round(quantity))):
+        if (self.retire_missing or not math.isfinite(quantity) or unit.compare(quantity, 0) <= 0 or
+                unit.compare(quantity, hold._protected_remaining()) > 0 or not exact_native_quantity(unit, quantity)):
             raise ValidationError('Choose a positive native-precision quantity within protected coverage; resolve drift through reconciliation first.')
         hold._assert_identity()
         hold._native_consistency()
@@ -174,7 +182,7 @@ class ReleaseWizard(models.TransientModel):
             for line in lines:
                 take = min(remaining, line.quantity_product_uom)
                 converted = unit._compute_quantity(take, line.uom_id, round=False)
-                if line.uom_id.compare(converted, line.uom_id.round(converted)):
+                if not exact_native_quantity(line.uom_id, converted):
                     raise ValidationError('Exact release is not representable in reservation UoM.')
                 if take:
                     line.write({'quantity': line.quantity-converted})

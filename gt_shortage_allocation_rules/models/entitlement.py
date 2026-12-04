@@ -23,6 +23,7 @@ class Scope(models.Model):
     policy_id = fields.Many2one('gt.allocation.policy', required=True, check_company=True, ondelete='restrict')
     location_ids = fields.Many2many('stock.location', readonly=True, check_company=True)
     state = fields.Selection([('active', 'Managed'), ('retired', 'Retired')], default='active', required=True)
+    quantity_precision = fields.Integer(readonly=True, default=lambda self: self.env['decimal.precision'].precision_get('Product Unit'))
     hold_ids = fields.One2many('gt.allocation.hold', 'scope_id', readonly=True)
     batch_ids = fields.One2many('gt.allocation.batch', 'managed_scope_id', readonly=True)
     retirement_reason = fields.Text(readonly=True)
@@ -77,7 +78,8 @@ class Scope(models.Model):
             ('company_id', '=', policy.company_id.id), ('warehouse_id', '=', policy.warehouse_id.id),
             ('usage', '=', 'internal'), ('active', '=', True)])
         values = dict(company_id=policy.company_id.id, warehouse_id=policy.warehouse_id.id,
-            product_id=policy.product_id.id, policy_id=policy.id, location_ids=[fields.Command.set(locations.ids)], state='active')
+            product_id=policy.product_id.id, policy_id=policy.id, location_ids=[fields.Command.set(locations.ids)], state='active',
+            quantity_precision=self.env['decimal.precision'].precision_get('Product Unit'))
         if scope:
             scope._set(values)
         else:
@@ -126,6 +128,7 @@ class Scope(models.Model):
                 location_ids=[fields.Command.set(batch.location_scope_snapshot)]))
         elif scope.state == 'retired':
             scope._set({'state': 'active', 'policy_id': batch.policy_id.id,
+                        'quantity_precision': self.env['decimal.precision'].precision_get('Product Unit'),
                         'location_ids': [fields.Command.set(batch.location_scope_snapshot)]})
         elif set(scope.location_ids.ids) != set(batch.location_scope_snapshot):
             # A verified manager approval may expand/narrow eligible bins; old
@@ -144,6 +147,7 @@ class Scope(models.Model):
         self.ensure_one()
         wh, product = self.warehouse_id, self.product_id
         return bool(self.state == 'active' and wh.company_id == self.company_id and wh.delivery_steps == 'ship_only' and
+            self.quantity_precision == self.env['decimal.precision'].precision_get('Product Unit') and
             wh.out_type_id.active and wh.out_type_id.company_id == self.company_id and wh.out_type_id.warehouse_id == wh and
             wh.out_type_id.code == 'outgoing' and wh.out_type_id.default_location_dest_id.usage == 'customer' and
             wh.out_type_id.reservation_method == 'manual' and
