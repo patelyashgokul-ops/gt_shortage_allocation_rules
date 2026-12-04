@@ -1,0 +1,192 @@
+# Copyright 2026 Golok Technology
+import csv
+import io
+import json
+import time
+from pathlib import Path
+
+from odoo.tests.common import tagged
+from odoo.exceptions import AccessError, ValidationError
+from .common import AllocationCase
+from .test_operations import TestOperations
+from .test_stock_execution import TestStockExecution
+from ..models.reporting import csv_cell, ratio
+
+
+@tagged('post_install', '-at_install')
+class TestReporting(AllocationCase):
+    proposal = TestOperations.proposal
+    approved = TestStockExecution.approved
+    wizard = TestStockExecution.wizard
+    apply = TestOperations.apply
+    deliver = TestOperations.deliver
+    native = TestStockExecution.native
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        prefix = 'gt_shortage_allocation_rules.'
+        cls.env.user.group_ids |= cls.env.ref(prefix+'group_manager')
+        cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.env.company.id)], limit=1)
+        cls.warehouse.out_type_id.reservation_method = 'manual'
+        cls.product = cls.make_product('Reporting product')
+        cls.customer = cls.make_customer('Reporting 客户 A')
+        cls.other = cls.make_customer('Reporting B')
+        cls.policy = cls.make_policy(cls.warehouse, cls.product, strategy='proportional')
+        cls.manager = cls.make_user('report_manager', role='manager')
+        cls.operator = cls.make_user('report_user')
+        cls.auditor = cls.make_user('report_auditor', role='auditor')
+        cls.stranger = cls.make_user('report_stranger')
+        cls.stranger.group_ids -= cls.env.ref(prefix+'group_user')
+        for user in (cls.manager, cls.operator, cls.auditor, cls.stranger):
+            user.group_ids |= cls.env.ref('stock.group_stock_manager') | cls.env.ref('sales_team.group_sale_manager')
+        cls.env.company.allocation_reviewer_id = cls.manager
+
+    def report(self, user=None, **filters):
+        return self.env['gt.allocation.reporting'].with_user(user or self.manager).dashboard(dict(product_id=self.product.id, **filters))
+
+    def test_reporting_live_native_and_approval_separation(self):
+        batch = self.approved()
+        before = self.report()
+        self.assertEqual(before['quantities']['outstanding'], 200)
+        self.assertEqual(before['quantities']['reserved'], 0)
+        self.assertEqual(before['quantities']['pending'], 200)
+        self.assertEqual(before['quantities']['available'], 60)
+        self.assertEqual(before['quantities']['shortage'], 140)
+        self.assertTrue(before['history'][0]['unapplied_approval'])
+        self.assertEqual(before['historical_groups'][0]['accuracy'], None)
+        self.apply(batch)
+        after = self.report()
+        self.assertEqual(after['quantities']['reserved'], 60)
+        self.assertEqual(after['quantities']['coverage'], 30)
+        self.assertEqual(after['historical_groups'][0]['accuracy'], 100)
+
+    def test_reporting_auditor_reads_cannot_simulate(self):
+        self.proposal()
+        data = self.report(self.auditor)
+        self.assertFalse(data['can_simulate'])
+        self.assertEqual(data['quantities']['outstanding'], 200)
+        with self.assertRaises(AccessError):
+            self.env['gt.allocation.engine'].with_user(self.auditor)._calculate(self.env.company, self.warehouse, self.product)
+
+    def test_reporting_unauthorized_rpc_and_export(self):
+        for method, args in [('dashboard', [{}]), ('filter_options', []), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
+            with self.subTest(method=method), self.assertRaises(AccessError):
+                getattr(self.env['gt.allocation.reporting'].with_user(self.stranger), method)(*args)
+
+    def test_reporting_rejects_forged_filters(self):
+        service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        for filters in [{'domain': []}, {'model': 'stock.quant'}, {'order': 'id'}, {'company_id': True}, {'warehouse_id': '1'},
+                        {'product_id': -1}, {'customer_id': 999999999}, {'strategy': 'sql'}, {'state': 'invalid'},
+                        {'date_from': 'yesterday'}, {'date_from': '2024-01-01', 'date_to': '2026-01-01'},
+                        {'date_from': '2026-12-05', 'date_to': '2026-12-01'}]:
+            with self.subTest(filters=filters), self.assertRaises((AccessError, ValidationError)):
+                service.dashboard(filters)
+
+    def test_reporting_company_filters_and_pdf_isolation(self):
+        batch = self.proposal()
+        other_company = self.make_company('Foreign report company')
+        foreign_warehouse = self.make_warehouse(other_company, 'RPTF')
+        for filters in [{'company_id': other_company.id}, {'warehouse_id': foreign_warehouse.id}]:
+            with self.assertRaises(AccessError):
+                self.env['gt.allocation.reporting'].with_user(self.manager).dashboard(filters)
+        with self.assertRaises(AccessError):
+            self.env['report.gt_shortage_allocation_rules.allocation_summary'].with_user(self.stranger)._get_report_values(batch.ids)
+
+    def test_reporting_customer_filter_never_redefines_pool(self):
+        self.proposal()
+        data = self.report(customer_id=self.customer.id)
+        self.assertEqual(data['quantities']['outstanding'], 200)
+        self.assertEqual(len(data['customers']), 1)
+        self.assertEqual(data['customers'][0]['outstanding'], 100)
+        self.assertEqual(len(data['pending']), 1)
+
+    def test_reporting_commercial_contacts(self):
+        child = self.make_customer('Child contact', parent_id=self.customer.id)
+        self.make_sale(self.warehouse, child, self.product, 25)
+        self.proposal()
+        data = self.report(customer_id=child.id)
+        self.assertEqual(len(data['customers']), 1)
+        self.assertEqual(data['customers'][0]['customer_id'], self.customer.id)
+        self.assertEqual(data['customers'][0]['outstanding'], 125)
+
+    def test_reporting_no_mixed_product_quantity_totals(self):
+        self.proposal()
+        product = self.make_product('Second reporting product')
+        policy = self.make_policy(self.warehouse, product, code='RPT2')
+        policy.action_enable()
+        data = self.env['gt.allocation.reporting'].with_user(self.manager).dashboard({})
+        self.assertIsNone(data['quantities'])
+        self.assertEqual(data['counts']['managed_products'], 2)
+
+    def test_reporting_zero_denominator_and_empty(self):
+        self.policy.action_enable()
+        self.assertIsNone(self.report()['quantities']['coverage'])
+        self.assertIsNone(ratio(0, 0))
+        self.assertEqual(ratio(5, 10), 50)
+
+    def test_reporting_history_does_not_become_current_demand(self):
+        first = self.proposal()
+        self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        data = self.report()
+        self.assertEqual(len(data['history']), 2)
+        self.assertEqual(data['quantities']['outstanding'], 200)
+        self.assertEqual(len(data['pending']), 2)
+        self.assertEqual(data['historical_groups'][0]['proposed'], 120)
+
+    def test_reporting_backorder_and_historical_accuracy(self):
+        batch = self.approved()
+        self.apply(batch)
+        move = batch.line_ids[0].stock_move_id.with_user(self.manager)
+        self.deliver(move, 10)
+        data = self.report()
+        self.assertEqual(data['quantities']['outstanding'], 190)
+        self.assertEqual(data['quantities']['reserved'], 50)
+        self.assertEqual(data['historical_groups'][0]['applied'], 60)
+        self.assertEqual(data['historical_groups'][0]['accuracy'], 100)
+        self.assertEqual(sum(r['delivered'] for r in data['reconciliation']), 10)
+        self.assertNotIn(move.id, [r['id'] for r in data['pending']])
+
+    def test_reporting_date_bases(self):
+        batch = self.approved()
+        data = self.report(date_from='2000-01-01', date_to='2000-01-31')
+        self.assertFalse(data['history'])
+        self.assertEqual(data['quantities']['outstanding'], 200)
+
+    def test_reporting_csv_unicode_and_formula_safety(self):
+        self.proposal()
+        self.customer.name = ' \t=HYPERLINK("example")\n客户'
+        result = self.env['gt.allocation.reporting'].with_user(self.manager).export_csv('customers', {'product_id': self.product.id})
+        rows = list(csv.reader(io.StringIO(result['content'].lstrip('\ufeff'))))
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(any("' \t=HYPERLINK" in row[2] for row in rows[1:]))
+        self.assertEqual(csv_cell(-10), -10)
+        self.assertEqual(csv_cell('\n@SUM(1)'), "'\n@SUM(1)")
+        self.assertIn('客户', result['content'])
+
+    def test_reporting_nonmutation(self):
+        batch = self.approved()
+        self.apply(batch)
+        before = self.native()
+        evidence = (batch.state, batch.actual_reserved_quantity, batch.event_ids.ids,
+                    batch.entitlement_ids.read(['applied_qty', 'consumed_qty', 'released_qty', 'cancelled_qty']))
+        for role in (self.manager, self.operator, self.auditor):
+            service = self.env['gt.allocation.reporting'].with_user(role)
+            service.dashboard({'product_id': self.product.id})
+            for dataset in ('live', 'customers', 'history', 'exceptions', 'reconciliation'):
+                service.export_csv(dataset, {'product_id': self.product.id})
+        self.assertEqual(before, self.native())
+        self.assertEqual(evidence, (batch.state, batch.actual_reserved_quantity, batch.event_ids.ids,
+                    batch.entitlement_ids.read(['applied_qty', 'consumed_qty', 'released_qty', 'cancelled_qty'])))
+
+    def test_reporting_qweb_html_and_direct_access(self):
+        batch = self.approved()
+        reports = self.env['ir.actions.report'].with_user(self.manager)
+        content, kind = reports._render_qweb_html('gt_shortage_allocation_rules.allocation_summary', batch.ids)
+        self.assertIn(b'STOCK RESERVATION NOT YET EXECUTED', content)
+        data = {'filters': {'product_id': self.product.id, 'customer_id': self.customer.id}}
+        content, kind = reports._render_qweb_html('gt_shortage_allocation_rules.customer_statement', [], data=data)
+        self.assertIn('Reporting 客户 A'.encode(), content)
+        self.assertNotIn(b'Reporting B', content)
+        with self.assertRaises(ValidationError):
+            reports._render_qweb_html('gt_shortage_allocation_rules.customer_statement', [], data={})
