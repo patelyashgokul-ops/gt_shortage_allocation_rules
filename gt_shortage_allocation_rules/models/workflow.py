@@ -1,6 +1,7 @@
 # Copyright 2026 Golok Technology
 from decimal import Decimal
 import logging
+from psycopg2.errors import SerializationFailure, DeadlockDetected
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from ..services.calculation import fingerprint
@@ -126,9 +127,9 @@ class Workflow(models.Model):
 
     def _notice(self, message):
         partners = self.requested_by.partner_id if self._eligible_recipient(self.requested_by) else self.env['res.partner']
-        self.with_context(mail_post_autofollow=False, mail_create_nosubscribe=True).message_post(
+        self.with_context(mail_post_autofollow=False, mail_create_nosubscribe=True, mail_notify_force_send=False).message_post(
             body=message, subtype_xmlid='mail.mt_note', partner_ids=partners.ids,
-            notify_skip_followers=True, mail_notify_force_send=False)
+            notify_skip_followers=True)
 
     def _notify_get_recipients(self, message, **kwargs):
         recipients = super()._notify_get_recipients(message, **kwargs)
@@ -182,6 +183,8 @@ class Workflow(models.Model):
         except ValidationError as exc:
             self._mark_stale(str(exc), 'INVALID_CONFIGURATION')
             return {'status': 'invalid_configuration', 'message': str(exc)}
+        except (SerializationFailure, DeadlockDetected):
+            raise
         except Exception:
             logging.getLogger(__name__).exception('Allocation source revalidation failed for batch %s', self.id)
             self._workflow_write({'freshness': 'error'})

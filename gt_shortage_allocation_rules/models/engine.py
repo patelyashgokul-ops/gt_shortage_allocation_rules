@@ -168,7 +168,7 @@ class AllocationEngine(models.AbstractModel):
             reserved = sum((number(ml.quantity_product_uom) for ml in lines), Decimal(0))
             if (outstanding < 0 or reserved < 0 or reserved > outstanding or
                     any(ml.location_id not in locations or ml.location_dest_id != move.location_dest_id or ml.product_id != product for ml in lines)):
-                reason = 'invalid_reservation_data'
+                raise ValidationError(_('Invalid reservation data can affect this stock pool. Reconcile demand and reservations before calculating.'))
             raw = dict(id=move.id, state=move.state, demand=outstanding, reserved=reserved,
                 source=move.location_id.id, destination=move.location_dest_id.id, procurement=move.procure_method,
                 returned_move=move.origin_returned_move_id.id, scrap=move.is_scrap, move_warehouse=move.warehouse_id.id,
