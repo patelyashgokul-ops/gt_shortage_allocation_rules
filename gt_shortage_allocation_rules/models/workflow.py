@@ -1,5 +1,6 @@
 # Copyright 2026 Golok Technology
 from decimal import Decimal
+import logging
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from ..services.calculation import fingerprint
@@ -129,8 +130,8 @@ class Workflow(models.Model):
             body=message, subtype_xmlid='mail.mt_note', partner_ids=partners.ids,
             notify_skip_followers=True, mail_notify_force_send=False)
 
-    def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
-        recipients = super()._notify_get_recipients(message, msg_vals=msg_vals, **kwargs)
+    def _notify_get_recipients(self, message, **kwargs):
+        recipients = super()._notify_get_recipients(message, **kwargs)
         # Defense in depth for public chatter mentions, pre-existing followers,
         # and recipients whose source access changed since submission.
         users = self.env['res.users'].sudo().search([('partner_id', 'in', [r['id'] for r in recipients]), ('active', '=', True), ('share', '=', False)])
@@ -181,6 +182,11 @@ class Workflow(models.Model):
         except ValidationError as exc:
             self._mark_stale(str(exc), 'INVALID_CONFIGURATION')
             return {'status': 'invalid_configuration', 'message': str(exc)}
+        except Exception:
+            logging.getLogger(__name__).exception('Allocation source revalidation failed for batch %s', self.id)
+            self._workflow_write({'freshness': 'error'})
+            self._exception('TECHNICAL_ERROR', 'Source revalidation failed temporarily. Ask the administrator to inspect the server log and retry.')
+            return {'status': 'technical_error', 'message': 'Revalidation failed. No approval is permitted until a complete successful check.'}
         if result['fingerprint'] != self.source_fingerprint:
             changed = [k for k in result['source'] if result['source'][k] != (self.source_snapshot or {}).get(k)]
             message = 'Material source inputs changed (%s). Create a new simulation.' % ', '.join(changed)
@@ -192,6 +198,9 @@ class Workflow(models.Model):
         # collection; material exceptions remain attached to a stale record.
         for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in ('ACCESS_RESTRICTED', 'TECHNICAL_ERROR')):
             exception._resolve('Source collection completed successfully.')
+        if not self._overlapping_approvals():
+            for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code == 'OVERLAPPING_APPROVED_BATCH'):
+                exception._resolve('The conflicting outstanding approval no longer exists.')
         self._workflow_write({'freshness': 'valid', 'last_revalidation_success': fields.Datetime.now()})
         return {'status': 'valid', 'result': result, 'message': 'Valid at this check only. Physical stock remains unlocked.'}
 
@@ -338,10 +347,7 @@ class Workflow(models.Model):
         # Company version lock serializes all overlapping approvals and policy
         # revisions, including scopes whose warehouse IDs differ. RR waiters
         # fail/retry before querying approval state in a new transaction.
-        candidates = self.sudo().search([('company_id', '=', self.company_id.id), ('product_id', '=', self.product_id.id), ('state', '=', 'approved'), ('id', '!=', self.id)])
-        locations = set(self.location_scope_snapshot)
-        moves = set(self.line_ids.stock_move_id.ids)
-        if any(locations.intersection(b.location_scope_snapshot or []) or moves.intersection(b.line_ids.stock_move_id.ids) for b in candidates):
+        if self._overlapping_approvals():
             self._exception('OVERLAPPING_APPROVED_BATCH', 'An active approved batch overlaps this stock pool or demand. Cancel or replace that approval first.')
             return self._notification('An active approval already covers this stock pool or demand.', True)
         if result['committed_guard'] != self.env['gt.allocation.engine']._committed_versions(self.company_id, self.warehouse_id, self.product_id):
@@ -354,6 +360,12 @@ class Workflow(models.Model):
             self._transition('approved', 'approval', 'Reviewed allocation authorized; no physical stock reserved.', approved_by=self.env.uid,
                 approved_at=fields.Datetime.now(), approval_review_revision=self.review_revision, approved_allocation_quantity=float(total))
         return self._notification('Approved as a business authorization. Stock remains unreserved.')
+
+    def _overlapping_approvals(self):
+        candidates = self.sudo().search([('company_id', '=', self.company_id.id), ('product_id', '=', self.product_id.id), ('state', '=', 'approved'), ('id', '!=', self.id)])
+        locations = set(self.location_scope_snapshot or [])
+        moves = set(self.line_ids.stock_move_id.ids)
+        return any(locations.intersection(b.location_scope_snapshot or []) or moves.intersection(b.line_ids.stock_move_id.ids) for b in candidates)
 
     def _verify_approval(self):
         self._authorize_workflow(manager=True)
