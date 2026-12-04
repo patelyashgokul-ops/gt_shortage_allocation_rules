@@ -49,7 +49,7 @@ class GenerateWizard(models.TransientModel):
         values['line_ids'] = [fields.Command.clear()]
         for row in result['rows']:
             line = self.env['gt.allocation.line']._snapshot_values(row, result)
-            for key in ('batch_id', 'state', 'product_id', 'product_uom_id', 'reason_codes', 'initial_quota_qty', 'redistributed_qty', 'rounding_adjustment_qty'):
+            for key in ('batch_id', 'state', 'product_id', 'product_uom_id', 'reviewed_qty', 'reason_codes', 'initial_quota_qty', 'redistributed_qty', 'rounding_adjustment_qty'):
                 line.pop(key)
             values['line_ids'].append(fields.Command.create(line))
         self.write(values)
