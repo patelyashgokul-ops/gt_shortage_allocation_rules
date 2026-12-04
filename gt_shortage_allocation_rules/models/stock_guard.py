@@ -348,10 +348,34 @@ class SaleLine(models.Model):
         held = self.move_ids._gt_holds()
         if held and values.keys() & {'product_id', 'order_id', 'product_uom_id', 'route_ids'} and any(h._authorization() for h in held):
             raise ValidationError('Resolve managed authorization before changing sales demand identity.')
-        result = super().write(values)
-        if held and values.keys() & {'product_uom_qty', 'product_id', 'product_uom_id', 'route_ids'}:
-            stale_approvals(self.move_ids)
-        return result
+        with self.env.cr.savepoint():
+            if held and 'product_uom_qty' in values:
+                for sale in self:
+                    if not sale.move_ids._gt_holds() or values['product_uom_qty'] >= sale.product_uom_qty:
+                        continue
+                    if values['product_uom_qty'] < sale.qty_delivered:
+                        raise ValidationError('Use a native return before reducing ordered quantity below completed delivery.')
+                    decrease = sale.product_uom_id._compute_quantity(
+                        sale.product_uom_qty-values['product_uom_qty'], sale.product_id.uom_id, round=False)
+                    for move in sale.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')).sorted('id', reverse=True):
+                        base = move.uom_id._compute_quantity(move.product_uom_qty, sale.product_id.uom_id, round=False)
+                        amount = min(base, decrease)
+                        if not amount:
+                            continue
+                        move.write({'product_uom_qty': move.product_uom_qty-sale.product_id.uom_id._compute_quantity(amount, move.uom_id, round=False)})
+                        if move.uom_id.is_zero(move.product_uom_qty):
+                            move._action_cancel()
+                        decrease -= amount
+                        if sale.product_id.uom_id.is_zero(decrease):
+                            break
+                    if not sale.product_id.uom_id.is_zero(decrease):
+                        raise ValidationError('Native remaining demand cannot absorb this reduction safely.')
+            # Native procurement now sees the already reduced open demand; no
+            # negative-move merge can destroy managed lineage or grant history.
+            result = super().write(values)
+            if held and values.keys() & {'product_uom_qty', 'product_id', 'product_uom_id', 'route_ids'}:
+                stale_approvals(self.move_ids)
+            return result
 
 
 class SaleOrder(models.Model):
