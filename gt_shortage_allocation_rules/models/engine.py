@@ -232,6 +232,14 @@ class AllocationEngine(models.AbstractModel):
         return result
 
     def _calculate(self, company, warehouse, product):
+        try:
+            return self._calculate_authorized(company, warehouse, product)
+        except AccessError:
+            # Native debug AccessErrors can contain forbidden record names.
+            # The calculation boundary must never disclose hidden customers/orders.
+            raise AccessError(_('Allocation User or Manager permissions and full native read access to the required scope are required.')) from None
+
+    def _calculate_authorized(self, company, warehouse, product):
         self._authorize(company)
         warehouse.check_access('read')
         product.check_access('read')

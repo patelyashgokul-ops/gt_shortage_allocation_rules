@@ -205,7 +205,9 @@ class TestEngine(AllocationCase):
         for model, record_id in targets:
             restriction = self.env['ir.access'].create({'name':'Scope restriction','model_id':self.env['ir.model']._get_id(model),
                 'operation':'r','domain':repr([('id','!=',record_id)])})
-            with self.assertRaises(AccessError): self.engine.with_user(operator)._calculate(self.env.company,self.warehouse,self.product)
+            with self.assertRaises(AccessError) as denied:
+                self.engine.with_user(operator)._calculate(self.env.company,self.warehouse,self.product)
+            self.assertNotIn(order.name,str(denied.exception))
             with self.assertRaises(AccessError): batch.with_user(operator).read(['source_snapshot'])
             with self.assertRaises(AccessError): batch.line_ids.with_user(operator).read(['proposed_qty'])
             restriction.unlink()
