@@ -667,8 +667,13 @@ class TestOperations(AllocationCase):
         category = self.product.categ_id.copy({'name': 'Verified LIFO category'})
         removal = self.env[category._fields['removal_strategy_id'].comodel_name].search([('method', '=', 'lifo')], limit=1)
         self.assertTrue(removal)
-        category.removal_strategy_id = removal
-        self.product.categ_id = category
+        category.write({'removal_strategy_id': removal.id})
+        self.product.product_tmpl_id.write({'categ_id': category.id})
+        self.env.flush_all()
+        self.product.invalidate_recordset(['categ_id'])
+        self.assertEqual(self.product.categ_id, category)
+        self.assertEqual(category.removal_strategy_id, removal)
+        self.assertEqual(removal.method, 'lifo')
         child = self.env['stock.location'].create(dict(name='LIFO bin', location_id=self.warehouse.lot_stock_id.id, company_id=self.env.company.id))
         self.stock_fixture(self.warehouse, self.product, 40)
         self.env['stock.quant']._update_available_quantity(self.product, child, 40)
