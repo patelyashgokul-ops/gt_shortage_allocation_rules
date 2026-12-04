@@ -51,6 +51,10 @@ class Batch(models.Model):
     source_quant_ids = fields.Many2many('stock.quant', 'gt_allocation_source_quant_rel', readonly=True)
     source_order_ids = fields.Many2many('sale.order', 'gt_allocation_source_order_rel', readonly=True)
     source_partner_ids = fields.Many2many('res.partner', 'gt_allocation_source_partner_rel', readonly=True)
+    source_picking_ids = fields.Many2many('stock.picking', 'gt_allocation_source_picking_rel', readonly=True)
+    source_sale_line_ids = fields.Many2many('sale.order.line', 'gt_allocation_source_sale_line_rel', readonly=True)
+    source_reservation_line_ids = fields.Many2many('stock.move.line', 'gt_allocation_source_reservation_rel', readonly=True)
+    source_location_ids = fields.Many2many('stock.location', 'gt_allocation_source_location_rel', readonly=True)
 
     @api.model
     def _access_domain(self, operation):
@@ -58,8 +62,10 @@ class Batch(models.Model):
         if operation == 'read':
             # Every original source record must remain readable. Trusted Domain
             # objects use native any! so hidden sources cannot vanish in a join.
-            for field in ('source_move_ids', 'source_quant_ids', 'source_order_ids', 'source_partner_ids'):
+            for field in ('source_move_ids', 'source_quant_ids', 'source_order_ids', 'source_partner_ids', 'source_picking_ids', 'source_sale_line_ids', 'source_reservation_line_ids', 'source_location_ids'):
                 domain &= Domain(field, 'not any!', ~Domain('id', 'access', 'read'))
+            for field in ('picking_id', 'sale_line_id'):
+                domain &= Domain('source_move_ids', 'not any!', ~Domain(field, 'access', 'read'))
         return domain
     line_ids = fields.One2many('gt.allocation.line', 'batch_id', readonly=True)
     event_ids = fields.One2many('gt.allocation.event', 'batch_id', readonly=True)
@@ -124,7 +130,11 @@ class Batch(models.Model):
                 source_move_ids=[fields.Command.set([m['id'] for m in result['source']['moves']])],
                 source_quant_ids=[fields.Command.set([q[0] for q in result['source']['quants']])],
                 source_order_ids=[fields.Command.set(sorted({m['order'] for m in result['source']['moves'] if m['order']}))],
-                source_partner_ids=[fields.Command.set(sorted({m['partner'] for m in result['source']['moves'] if m['partner']} | set(result['quotas'])))]))
+                source_partner_ids=[fields.Command.set(sorted({m[k] for m in result['source']['moves'] for k in ('partner', 'picking_partner', 'order_partner') if m[k]} | set(result['quotas'])))],
+                source_picking_ids=[fields.Command.set(sorted({m['picking'] for m in result['source']['moves'] if m['picking']}))],
+                source_sale_line_ids=[fields.Command.set(sorted({m['sale'] for m in result['source']['moves'] if m['sale']}))],
+                source_reservation_line_ids=[fields.Command.set(sorted({r[0] for r in result['source']['reservation_lines']} | {r[0] for m in result['source']['moves'] for r in m['lines']}))],
+                source_location_ids=[fields.Command.set([r[0] for r in result['source']['locations']])]))
             vals = [self.env['gt.allocation.line']._snapshot_values(row, result, batch.id) for row in result['rows']]
             # Narrow elevation for immutable, server-generated lines only. All related
             # records were checked by the completeness gate; clients supply no values.
