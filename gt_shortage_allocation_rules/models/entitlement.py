@@ -1,0 +1,386 @@
+# Copyright 2026 Golok Technology
+import math
+
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+from .planning import trusted_defaults
+from .stock_fence import install_fences, permitted
+from .workflow import reason_text
+
+P = 'gt_shortage_allocation_rules.'
+
+
+class Scope(models.Model):
+    _name = 'gt.allocation.scope'
+    _description = 'Persistent Managed Delivery Scope'
+    _check_company_auto = True
+
+    company_id = fields.Many2one('res.company', required=True, ondelete='restrict')
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, ondelete='restrict')
+    product_id = fields.Many2one('product.product', required=True, check_company=True, ondelete='restrict')
+    policy_id = fields.Many2one('gt.allocation.policy', required=True, check_company=True, ondelete='restrict')
+    location_ids = fields.Many2many('stock.location', readonly=True, check_company=True)
+    state = fields.Selection([('active', 'Managed'), ('retired', 'Retired')], default='active', required=True)
+    hold_ids = fields.One2many('gt.allocation.hold', 'scope_id', readonly=True)
+    batch_ids = fields.One2many('gt.allocation.batch', 'managed_scope_id', readonly=True)
+    retirement_reason = fields.Text(readonly=True)
+    retired_by = fields.Many2one('res.users', readonly=True)
+    retired_at = fields.Datetime(readonly=True)
+    _unique = models.Constraint('UNIQUE(company_id,warehouse_id,product_id)', 'One persistent allocation scope per warehouse and product.')
+
+    def init(self):
+        install_fences(self.env)
+
+    @api.model
+    def default_get(self, names):
+        return trusted_defaults(self, names)
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError('Managed scope enrollment requires a trusted manager workflow.')
+
+    def write(self, values):
+        raise AccessError('Managed scopes require controlled lifecycle actions.')
+
+    def unlink(self):
+        raise AccessError('Managed stock history cannot be deleted.')
+
+    def _set(self, values):
+        return super(Scope, self.sudo()).write(values)
+
+    def _manager(self):
+        self.ensure_one()
+        self.check_access('read')
+        if (not self.env.user.active or self.env.user.share or not self.env.user.has_group(P+'group_manager') or
+                self.company_id not in self.env.companies or self.company_id not in self.env.user.company_ids):
+            raise AccessError('An authorized Allocation Manager for this company is required.')
+        self.warehouse_id.check_access('read')
+        self.product_id.check_access('read')
+
+    @api.model
+    def _enroll(self, batch):
+        batch._authorize_workflow(manager=True)
+        scope = self.sudo().search([('company_id', '=', batch.company_id.id), ('warehouse_id', '=', batch.warehouse_id.id),
+                                   ('product_id', '=', batch.product_id.id)], limit=1)
+        if not scope:
+            scope = super(Scope, self.sudo()).create(dict(company_id=batch.company_id.id, warehouse_id=batch.warehouse_id.id,
+                product_id=batch.product_id.id, policy_id=batch.policy_id.id,
+                location_ids=[fields.Command.set(batch.location_scope_snapshot)]))
+        elif scope.state == 'retired':
+            scope._set({'state': 'active', 'policy_id': batch.policy_id.id,
+                        'location_ids': [fields.Command.set(batch.location_scope_snapshot)]})
+        elif set(scope.location_ids.ids) != set(batch.location_scope_snapshot):
+            # A verified manager approval may expand/narrow eligible bins; old
+            # demand lineage remains held and no reservation is fabricated.
+            scope._set({'location_ids': [fields.Command.set(batch.location_scope_snapshot)], 'policy_id': batch.policy_id.id})
+        batch._workflow_write({'managed_scope_id': scope.id})
+        for line in batch.line_ids:
+            hold = line.stock_move_id.sudo().gt_allocation_hold_id
+            if not hold:
+                hold = self.env['gt.allocation.hold']._enroll(scope, line.stock_move_id, batch, line.existing_reservation_snapshot)
+            elif hold.scope_id != scope:
+                raise ValidationError('POLICY_SCOPE_CONFLICT: demand already belongs to a different managed stock scope.')
+        return scope
+
+    def _configuration_ok(self):
+        self.ensure_one()
+        wh, product = self.warehouse_id, self.product_id
+        return bool(self.state == 'active' and wh.company_id == self.company_id and wh.delivery_steps == 'ship_only' and
+            wh.out_type_id.active and wh.out_type_id.reservation_method == 'manual' and
+            wh.out_type_id.default_location_src_id == wh.lot_stock_id and product.is_storable and not product.tracking and
+            (not product.company_id or product.company_id == self.company_id))
+
+    def _audit(self, kind, reason, old=None, new=None, batch=None):
+        self.ensure_one()
+        batch = batch or self.batch_ids.sorted('id')[:1]
+        if batch:
+            # Native warehouse actors do not receive allocation write ACLs.
+            # Elevation is bounded to this scope's immutable internal event;
+            # env.uid remains the actual originating actor under sudo().
+            self.env['gt.allocation.event']._record_event(batch.sudo(), kind, batch.state, batch.state,
+                reason, old, dict(new or {}, scope_id=self.id))
+
+    def action_retire(self, reason=None):
+        self._manager()
+        reason = reason_text(reason)
+        self.env['gt.allocation.stock.fence']._configuration([self.company_id.id], exclusive=True)
+        self.env['gt.allocation.stock.fence']._scope(self)
+        holds = self.sudo().hold_ids
+        if any(h._outstanding() or h._authorization() for h in holds):
+            raise ValidationError('Resolve all open managed demand and authorization before retiring its scope.')
+        if self.batch_ids.filtered(lambda b: b.state == 'approved'):
+            raise ValidationError('Resolve outstanding approved batches before retirement.')
+        self._set(dict(state='retired', retirement_reason=reason, retired_by=self.env.uid, retired_at=fields.Datetime.now()))
+        self._audit('scope_retirement', reason)
+        return True
+
+
+class Hold(models.Model):
+    _name = 'gt.allocation.hold'
+    _description = 'Managed Sales Demand Lineage'
+    _check_company_auto = True
+
+    scope_id = fields.Many2one('gt.allocation.scope', required=True, ondelete='restrict', check_company=True)
+    company_id = fields.Many2one(related='scope_id.company_id', store=True)
+    product_id = fields.Many2one(related='scope_id.product_id', store=True)
+    root_move_id = fields.Many2one('stock.move', required=True, check_company=True, ondelete='restrict')
+    sale_line_id = fields.Many2one('sale.order.line', required=True, check_company=True, ondelete='restrict')
+    commercial_partner_id = fields.Many2one('res.partner', required=True, ondelete='restrict')
+    move_ids = fields.One2many('stock.move', 'gt_allocation_hold_id', readonly=True)
+    entitlement_ids = fields.One2many('gt.allocation.entitlement', 'hold_id', readonly=True)
+    protected_qty = fields.Float(readonly=True)
+    protected_consumed = fields.Float(readonly=True)
+    protected_released = fields.Float(readonly=True)
+    protected_cancelled = fields.Float(readonly=True)
+    attention = fields.Text(readonly=True)
+    last_native_reserved = fields.Float(readonly=True)
+    last_native_delivered = fields.Float(readonly=True)
+    _root_unique = models.Constraint('UNIQUE(root_move_id)', 'A native move can be enrolled only once.')
+
+    @api.model
+    def default_get(self, names):
+        return trusted_defaults(self, names)
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError('Protected baselines are enrolled by trusted stock workflows only.')
+
+    def write(self, values):
+        raise AccessError('Managed demand evidence is protected.')
+
+    def unlink(self):
+        raise AccessError('Managed demand history cannot be deleted.')
+
+    def _set(self, values):
+        return super(Hold, self.sudo()).write(values)
+
+    @api.model
+    def _enroll(self, scope, move, batch=None, baseline=0):
+        from .stock_fence import capability
+        scope = scope.sudo()
+        move = move.sudo()
+        if move.gt_allocation_hold_id:
+            return move.gt_allocation_hold_id
+        if (move.company_id != scope.company_id or move.product_id != scope.product_id or not move.sale_line_id or
+                move.sale_line_id.order_id.warehouse_id != scope.warehouse_id):
+            raise ValidationError('Managed demand company, product and warehouse must agree.')
+        actual = sum(move.move_line_ids.mapped('quantity_product_uom'))
+        if scope.product_id.uom_id.compare(actual, baseline):
+            raise ValidationError('PROTECTED_RESERVATION_CHANGED: baseline must match verified existing reservations.')
+        hold = super(Hold, self.sudo()).create(dict(scope_id=scope.id, root_move_id=move.id,
+            sale_line_id=move.sale_line_id.id, commercial_partner_id=move.sale_line_id.order_id.partner_id.commercial_partner_id.id,
+            protected_qty=actual, last_native_reserved=actual))
+        with capability('enroll', holds=[hold.id]):
+            move.write({'gt_allocation_hold_id': hold.id})
+        return hold
+
+    def _protected_remaining(self):
+        return max(0, self.protected_qty-self.protected_consumed-self.protected_released-self.protected_cancelled)
+
+    def _authorization(self):
+        self.ensure_one()
+        return self._protected_remaining()+sum(self.entitlement_ids.mapped('remaining_qty'))
+
+    def _reserved(self):
+        self.ensure_one()
+        return sum(self.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')).move_line_ids.mapped('quantity_product_uom'))
+
+    def _outstanding(self):
+        self.ensure_one()
+        return sum(m.uom_id._compute_quantity(m.product_uom_qty, self.product_id.uom_id, round=False)
+                   for m in self.move_ids if m.state not in ('done', 'cancel'))
+
+    def _assert_identity(self):
+        self.ensure_one()
+        scope = self.scope_id
+        if not scope._configuration_ok():
+            raise ValidationError('Restore the supported one-step/manual/untracked managed stock configuration before reserving or delivering.')
+        for move in self.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')):
+            order = move.sale_line_id.order_id
+            if (move.company_id != self.company_id or move.product_id != self.product_id or move.sale_line_id != self.sale_line_id or
+                order.company_id != self.company_id or order.warehouse_id != scope.warehouse_id or order.state != 'sale' or
+                order.partner_id.commercial_partner_id != self.commercial_partner_id or move.location_id != scope.warehouse_id.lot_stock_id or
+                move.location_dest_id.usage != 'customer' or move.picking_type_id != scope.warehouse_id.out_type_id or
+                move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.origin_returned_move_id or
+                move.restrict_partner_id or move.picking_id.owner_id or move.is_scrap):
+                raise ValidationError('Managed demand identity or supported delivery route changed. Resolve it with an Allocation Manager.')
+            self.env['gt.allocation.engine'].sudo()._routes(move.route_ids | move.sale_line_id.route_ids, scope.warehouse_id)
+            for line in move.move_line_ids:
+                if (line.product_id != self.product_id or line.company_id != self.company_id or
+                    line.location_id not in scope.location_ids or line.location_dest_id != move.location_dest_id or
+                    line.owner_id or line.package_id or line.result_package_id or line.lot_id or line.lot_name):
+                    raise ValidationError('Managed stock reservations require eligible company-owned untracked source stock.')
+
+    def _assert_limit(self):
+        for hold in self.sudo():
+            hold._assert_identity()
+            if hold.attention:
+                raise ValidationError('Allocation reconciliation required: '+hold.attention)
+            limit = hold._authorization()+extra_authorization(hold.id)
+            if hold.product_id.uom_id.compare(hold._reserved(), limit) > 0:
+                raise ValidationError('UNAUTHORIZED_RESERVATION: additional approved and applied allocation is required.')
+            if hold.product_id.uom_id.compare(hold._reserved(), hold._outstanding()) > 0:
+                raise ValidationError('Reservations cannot exceed current native demand.')
+
+    def _native_consistency(self):
+        for scope in self.sudo().scope_id:
+            quants = self.env['stock.quant'].sudo().search([('company_id', '=', scope.company_id.id),
+                ('product_id', '=', scope.product_id.id), ('location_id', 'in', scope.location_ids.ids),
+                ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)])
+            lines = self.env['stock.move.line'].sudo().search([('company_id', '=', scope.company_id.id),
+                ('product_id', '=', scope.product_id.id), ('location_id', 'in', scope.location_ids.ids),
+                ('state', 'not in', ['done', 'cancel']), ('owner_id', '=', False), ('package_id', '=', False), ('lot_id', '=', False)])
+            for location in scope.location_ids:
+                physical = sum(quants.filtered(lambda q: q.location_id == location).mapped('quantity'))
+                reserved = sum(quants.filtered(lambda q: q.location_id == location).mapped('reserved_quantity'))
+                native = sum(lines.filtered(lambda l: l.location_id == location).mapped('quantity_product_uom'))
+                if (scope.product_id.uom_id.compare(reserved, physical) > 0 or
+                        scope.product_id.uom_id.compare(reserved, native) or reserved < 0):
+                    raise ValidationError('RESERVATION_DRIFT: native physical stock, quants and reservation lines require manager reconciliation.')
+
+    def _consume(self, quantity, move):
+        self.ensure_one()
+        if not permitted({'done'}, self.id):
+            raise AccessError('Entitlement consumption requires verified native delivery.')
+        if self.product_id.uom_id.compare(quantity, self._authorization()) > 0:
+            raise ValidationError('UNAUTHORIZED_DELIVERY: additional applied allocation is required.')
+        old = self._authorization()
+        protected = min(quantity, self._protected_remaining())
+        self._set({'protected_consumed': self.protected_consumed+protected})
+        quantity -= protected
+        for grant in self.entitlement_ids.sorted('id'):
+            used = min(quantity, grant.remaining_qty)
+            if used:
+                grant._set({'consumed_qty': grant.consumed_qty+used})
+                quantity -= used
+        if self.product_id.uom_id.compare(quantity, 0):
+            raise ValidationError('ENTITLEMENT_INCONSISTENCY: delivery cannot be attributed.')
+        self.scope_id._audit('entitlement_consumption', 'Verified native delivery; protected coverage consumed first, then grants in execution order.',
+            {'authorization': old}, {'authorization': self._authorization(), 'move_id': move.id})
+
+    def _retire(self, quantity, reason, cancelled=False, grant=None):
+        self.ensure_one()
+        old = self._authorization()
+        field = 'cancelled_qty' if cancelled else 'released_qty'
+        grants = grant if grant else self.entitlement_ids.sorted('id', reverse=True)
+        for item in grants:
+            amount = min(quantity, item.remaining_qty)
+            if amount:
+                item._set({field: item[field]+amount})
+                quantity -= amount
+        if not grant and quantity:
+            amount = min(quantity, self._protected_remaining())
+            target = 'protected_cancelled' if cancelled else 'protected_released'
+            self._set({target: self[target]+amount})
+            quantity -= amount
+        if self.product_id.uom_id.compare(quantity, 0):
+            raise ValidationError('Release/cancellation exceeds remaining authorization.')
+        self.scope_id._audit('entitlement_cancellation' if cancelled else 'reservation_release', reason,
+            {'authorization': old}, {'authorization': self._authorization()})
+
+    def _reconcile(self, reason='Manager operational reconciliation'):
+        """Never invent stock or repair an unexplained reservation deficit."""
+        for hold in self.sudo():
+            reserved, authorized = hold._reserved(), hold._authorization()
+            native_done = sum(line.quantity_product_uom for line in hold.move_ids.filtered(lambda m: m.state == 'done').move_line_ids)
+            consumed = hold.protected_consumed+sum(hold.entitlement_ids.mapped('consumed_qty'))
+            difference = []
+            if hold.product_id.uom_id.compare(native_done, consumed):
+                difference.append('Native completed quantity differs from attributed delivery.')
+            if hold.product_id.uom_id.compare(reserved, authorized) > 0:
+                difference.append('Native reservation exceeds active authorization.')
+            if hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 and not permitted({'done', 'release', 'cancel', 'demand', 'prepare'}, hold.id):
+                difference.append('Unexplained native reservation reduction; no stock was restored.')
+            if len(hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))) > 1:
+                difference.append('Multiple open moves in one lineage require attribution review.')
+            try:
+                hold._native_consistency()
+            except ValidationError as exc:
+                difference.append(str(exc))
+            hold._set(dict(attention=' '.join(difference), last_native_reserved=reserved, last_native_delivered=native_done))
+            hold.scope_id._audit('operational_reconciliation', reason,
+                new=dict(hold_id=hold.id, reserved=reserved, authorized=authorized, delivered=native_done, exception=hold.attention))
+        return not any(self.mapped('attention'))
+
+
+class Entitlement(models.Model):
+    _name = 'gt.allocation.entitlement'
+    _description = 'Verified Allocation Reservation Entitlement'
+    _check_company_auto = True
+    _order = 'id'
+
+    batch_id = fields.Many2one('gt.allocation.batch', required=True, check_company=True, ondelete='restrict')
+    line_id = fields.Many2one('gt.allocation.line', required=True, check_company=True, ondelete='restrict')
+    hold_id = fields.Many2one('gt.allocation.hold', required=True, check_company=True, ondelete='restrict')
+    company_id = fields.Many2one(related='batch_id.company_id', store=True)
+    product_id = fields.Many2one(related='batch_id.product_id', store=True)
+    applied_qty = fields.Float(required=True, readonly=True)
+    consumed_qty = fields.Float(readonly=True)
+    released_qty = fields.Float(readonly=True)
+    cancelled_qty = fields.Float(readonly=True)
+    remaining_qty = fields.Float(compute='_balances')
+    current_reserved_qty = fields.Float(compute='_balances')
+    execution_reference = fields.Char(required=True, readonly=True)
+    applied_at = fields.Datetime(required=True, readonly=True)
+    applied_by = fields.Many2one('res.users', required=True, readonly=True)
+    evidence = fields.Json(required=True, readonly=True)
+    _unique = models.Constraint('UNIQUE(batch_id,line_id)', 'An approved line may be executed only once.')
+    _balance = models.Constraint('CHECK(applied_qty >= 0 AND consumed_qty >= 0 AND released_qty >= 0 AND cancelled_qty >= 0 '
+        'AND consumed_qty+released_qty+cancelled_qty <= applied_qty+0.00000001)', 'Entitlement conservation failed.')
+
+    @api.model
+    def default_get(self, names):
+        return trusted_defaults(self, names)
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError('Only verified native execution creates entitlements.')
+
+    def write(self, values):
+        raise AccessError('Entitlements require trusted native lifecycle reconciliation.')
+
+    def unlink(self):
+        raise AccessError('Execution history cannot be deleted.')
+
+    def _set(self, values):
+        if set(values)-{'consumed_qty', 'released_qty', 'cancelled_qty'}:
+            raise AccessError('Historical applied quantities and execution evidence are immutable.')
+        for record in self:
+            for name, value in values.items():
+                if not math.isfinite(value) or value < record[name]:
+                    raise ValidationError('Entitlement consumption, release and cancellation are monotonic.')
+        result = super(Entitlement, self.sudo()).write(values)
+        self.invalidate_recordset(['remaining_qty', 'current_reserved_qty'])
+        return result
+
+    @api.model
+    def _grant(self, batch, line, quantity, evidence):
+        batch._authorize_workflow(manager=True)
+        hold = line.stock_move_id.sudo().gt_allocation_hold_id
+        if (not hold or hold.company_id != batch.company_id or hold.product_id != batch.product_id or
+                hold.scope_id != batch.managed_scope_id or line.batch_id != batch):
+            raise ValidationError('Entitlement company, scope, product, batch and native demand must agree.')
+        return super(Entitlement, self.sudo()).create(dict(batch_id=batch.id, line_id=line.id, hold_id=hold.id,
+            applied_qty=quantity, consumed_qty=0, released_qty=0, cancelled_qty=0,
+            execution_reference=batch.execution_reference, applied_by=self.env.uid, applied_at=fields.Datetime.now(), evidence=evidence))
+
+    @api.depends('applied_qty', 'consumed_qty', 'released_qty', 'cancelled_qty')
+    def _balances(self):
+        for grant in self:
+            grant.remaining_qty = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
+            hold = grant.hold_id.sudo()
+            available = max(0, hold._reserved()-hold._protected_remaining())
+            for previous in hold.entitlement_ids.sorted('id'):
+                remaining = max(0, previous.applied_qty-previous.consumed_qty-previous.released_qty-previous.cancelled_qty)
+                own = min(remaining, available)
+                if previous.id == grant.id:
+                    grant.current_reserved_qty = own
+                    break
+                available -= own
+            else:
+                grant.current_reserved_qty = 0
+
+
+# Imported last to keep the capability's implementation independent of models.
+from .stock_fence import extra_authorization
