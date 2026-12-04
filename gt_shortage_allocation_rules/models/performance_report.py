@@ -1,5 +1,6 @@
 # Copyright 2026 Golok Technology
-from odoo import fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError
 from .planning import STATES
 
 
@@ -31,6 +32,16 @@ class PerformanceReport(models.Model):
     policy_revision_snapshot = fields.Integer(readonly=True, aggregator=False)
     approval_hours = fields.Float(readonly=True, aggregator='avg')
     execution_hours = fields.Float(readonly=True, aggregator='avg')
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError(_('Performance records are read-only projections of authorized allocation evidence.'))
+
+    def write(self, values):
+        raise AccessError(_('Performance records are read-only projections of authorized allocation evidence.'))
+
+    def unlink(self):
+        raise AccessError(_('Performance records are read-only projections of authorized allocation evidence.'))
 
     def init(self):
         self.env.cr.execute('''CREATE OR REPLACE VIEW gt_allocation_performance_report AS

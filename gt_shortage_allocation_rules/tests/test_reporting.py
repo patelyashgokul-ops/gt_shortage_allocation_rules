@@ -116,8 +116,15 @@ class TestReporting(AllocationCase):
         self.assertEqual(len(report), 1)
         self.assertEqual(report.approved_by, self.manager)
         self.assertGreaterEqual(report.approval_hours, 0)
-        with self.assertRaises(AccessError):
-            report.write({'name': 'Forged report'})
+        for user in (self.operator, self.manager, self.auditor):
+            projection = report.with_user(user)
+            with self.assertRaises(AccessError):
+                projection.write({'name': 'Forged report'})
+            with self.assertRaises(AccessError):
+                projection.create({'name': 'Forged report'})
+            with self.assertRaises(AccessError):
+                projection.unlink()
+        self.assertEqual(batch.name, report.name)
 
     def test_reporting_company_filters_and_pdf_isolation(self):
         batch = self.proposal()
