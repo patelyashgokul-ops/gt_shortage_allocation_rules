@@ -159,24 +159,35 @@ class Move(models.Model):
                     other = hold._reserved()-sum(move.move_line_ids.mapped('quantity_product_uom'))
                     if move.product_id.uom_id.compare(base+other, hold._authorization()+extra_authorization(hold.id)) > 0:
                         raise ValidationError('UNAUTHORIZED_DELIVERY: additional applied allocation is required.')
+        if holds and 'product_qty' in values:
+            raise AccessError('Native computed demand quantities cannot be imported on managed moves.')
         native_quantity = 'product_uom_qty' in values and not any(permitted({'done', 'cancel'}, h.id) for h in holds)
+        reducing = self.filtered(lambda m: m.sudo().gt_allocation_hold_id and native_quantity
+                                 and values['product_uom_qty'] < m.product_uom_qty)._gt_holds()
+        before_reserved = {h.id: h._reserved() for h in reducing}
+        if values.keys() & {'quantity', 'product_uom_qty', 'move_line_ids'} and any(
+                h.attention and not permitted({'done', 'cancel', 'release'}, h.id) for h in holds):
+            raise ValidationError('Resolve allocation reservation drift before changing managed quantities.')
         if native_quantity and any(m.state == 'done' for m in self if m.sudo().gt_allocation_hold_id):
             raise ValidationError('Completed managed delivery evidence is immutable. Use a native return.')
-        kind = 'prepare' if 'quantity' in values else ('demand' if native_quantity else 'mutation')
-        with self.env.cr.savepoint(), capability(kind, holds=holds.ids, scopes=holds.scope_id):
+        kind = 'demand' if reducing else ('prepare' if 'quantity' in values else 'mutation')
+        capability_holds = reducing if reducing else holds
+        with self.env.cr.savepoint(), capability(kind, holds=capability_holds.ids, scopes=holds.scope_id):
             result = super().write(values)
             self._gt_enroll_new()
             if holds and native_quantity:
-                for hold in holds:
+                for hold in reducing:
                     excess = max(0, hold._authorization()-hold._outstanding())
                     if excess:
                         hold._retire(excess, 'Native sales/delivery demand quantity reduction.', cancelled=True)
-                    missing = max(0, hold._authorization()-hold._reserved())
+                    missing = min(max(0, hold._authorization()-hold._reserved()),
+                                  max(0, before_reserved[hold.id]-hold._reserved()))
                     if missing:
                         hold._retire(missing, 'Authorization retired after native quantity-reduction unreservation.', cancelled=True)
                 stale_approvals(self)
                 holds._reconcile('Native demand quantity change reconciled.')
-            elif holds and 'quantity' in values:
+            if holds and values.keys() & {'quantity', 'product_uom_qty', 'move_line_ids'} and not all(
+                    permitted({'done', 'cancel'}, h.id) for h in holds):
                 holds._assert_limit()
                 holds._native_consistency()
                 for hold in holds:
@@ -360,6 +371,8 @@ class MoveLine(models.Model):
             if 'quantity' in values and any(values['quantity'] < line.quantity for line in self) and not all(
                     permitted({'prepare', 'release', 'cancel', 'demand', 'done', 'assignment', 'execute', 'probe'}, h.id) for h in holds):
                 raise ValidationError('Prepare a native partial quantity on the move, or request manager controlled release.')
+        if holds and 'quantity_product_uom' in values:
+            raise AccessError('Native computed reservation quantities cannot be imported.')
         with self.env.cr.savepoint(), capability('quant', holds=holds.ids, scopes=holds.scope_id):
             result = super().write(values)
             self.move_id._gt_enroll_new()

@@ -220,6 +220,21 @@ class TestOperations(AllocationCase):
             with self.assertRaises(ValidationError):
                 move.move_line_ids.with_user(user).write({'quantity': 70})
         self.assertEqual(before, self.native())
+        self.env['stock.quant']._update_available_quantity(self.product, move.location_id, 40)
+        before = self.native()
+        for demand in (100, 90):
+            with self.assertRaises(ValidationError):
+                move.with_user(self.operator).write({'product_uom_qty': demand,
+                    'move_line_ids': [(1, move.move_line_ids.id, {'quantity': 70})]})
+            self.assertEqual(before, self.native())
+        with self.assertRaises(AccessError):
+            move.with_user(self.operator).write({'product_qty': 200})
+        with self.assertRaises(AccessError):
+            move.move_line_ids.with_user(self.operator).write({'quantity_product_uom': 70})
+        move.with_user(self.operator).write({'quantity': 40})
+        move.with_user(self.operator).write({'product_uom_qty': 100})
+        self.assertEqual(batch.entitlement_ids.hold_id._authorization(), 60)
+        self.assertEqual(batch.entitlement_ids.cancelled_qty, 0)
 
     def test_operations_line_create_import_context_cannot_bypass(self):
         batch, move = self.single()
@@ -657,6 +672,10 @@ class TestOperations(AllocationCase):
         batch.action_reconcile()
         self.assertTrue(batch.entitlement_ids.hold_id.attention)
         self.assertFalse(discrepancy.resolved)
+        for demand in (100, 99):
+            with self.assertRaises(ValidationError):
+                move.with_user(self.operator).write({'product_uom_qty': demand})
+        self.assertEqual(batch.entitlement_ids.hold_id._authorization(), 60)
         self.assertEqual(batch.current_managed_reserved, 40)
         self.assertEqual(batch.actual_reserved_quantity, 60)
         move._action_assign()
