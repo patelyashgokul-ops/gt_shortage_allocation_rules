@@ -18,8 +18,12 @@ class AllocationSummary(models.AbstractModel):
         batches = self.env['gt.allocation.batch'].browse(docids).exists()
         if len(batches) != len(set(docids)):
             raise AccessError(_('An allocation report is unavailable.'))
-        batches.check_access('read')
-        batches.line_ids.check_access('read')
+        if not batches.has_access('read') or not batches.line_ids.has_access('read'):
+            raise AccessError(_('The allocation report is unavailable for this user and company.'))
+        for records in (batches.product_id, batches.product_uom_id, batches.warehouse_id, batches.policy_id,
+                        batches.line_ids.commercial_partner_id):
+            if not records.has_access('read'):
+                raise AccessError(_('Full read access to the report dimensions is required.'))
         for batch in batches:
             service._authorize(batch.company_id)
             batch.company_id.check_access('read')
