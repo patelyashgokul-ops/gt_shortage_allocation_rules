@@ -360,6 +360,19 @@ class TestOperations(AllocationCase):
         with self.assertRaises(ValidationError): wizard.action_confirm()
         self.assertEqual(move.quantity, 0)
         self.assertFalse(batch.entitlement_ids)
+        # A replaced/stale *unapplied* shortage approval is historical, not an
+        # unresolved native execution. It must not permanently hold fully
+        # coverable demand after the shortage ends.
+        frozen = (batch.approval_fingerprint, batch.approved_at, batch.approved_allocation_quantity)
+        batch.action_check_freshness()
+        self.assertEqual(batch.state, 'stale')
+        action = scope.with_user(self.manager).action_normal_release()
+        result = batch.env[action['res_model']].browse(action['res_id']).action_confirm()
+        normal = batch.env['gt.allocation.batch'].browse(result['res_id'])
+        self.assertEqual(normal.actual_reserved_quantity, 100)
+        self.assertEqual(move.quantity, 100)
+        self.assertEqual(batch.actual_reserved_quantity, 0)
+        self.assertEqual(frozen, (batch.approval_fingerprint, batch.approved_at, batch.approved_allocation_quantity))
 
     def test_operations_execution_mid_failure_is_atomic(self):
         batch = self.approved()
