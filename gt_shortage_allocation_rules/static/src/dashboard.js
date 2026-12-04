@@ -1,4 +1,4 @@
-import { Component, onWillStart, onWillDestroy, proxy, useProps } from "@odoo/owl";
+import { Component, onWillStart, onWillDestroy, proxy, useProps, t } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useChart } from "@web/core/utils/chart_hook";
@@ -9,7 +9,7 @@ import { standardActionServiceProps } from "@web/webclient/actions/action_plugin
 
 export class AllocationChart extends Component {
     static template = "gt_shortage_allocation_rules.Chart";
-    props = useProps(["labels", "datasets", "title", "horizontal?"]);
+    props = useProps({ labels: t.array(t.string()), datasets: t.array(t.object()), title: t.string(), horizontal: t.boolean().optional() });
     setup() {
         this.chart = useChart(() => ({
             type: "bar",
