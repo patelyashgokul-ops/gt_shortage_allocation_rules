@@ -43,7 +43,7 @@ export class AllocationDashboard extends Component {
         this.notification = useService("notification");
         this.latest = new LatestRequest();
         this.state = proxy({ loading: true, error: "", data: null, options: null,
-            tab: this.props.action.params?.tab || "live", filters: {}, exporting: false });
+            tab: this.props.action.params?.tab || "live", filters: {}, exporting: false, customerQuery: "", searchingCustomers: false });
         this.tabs = [
             { key: "live", label: _t("Shortage Analysis") },
             { key: "customers", label: _t("Customer Allocation") },
@@ -64,6 +64,13 @@ export class AllocationDashboard extends Component {
         this.chartTitles = { workflow: _t("Allocation Workflow Distribution"), customers: _t("Customer Reservation Coverage — Selected Product"),
             shortage: _t("Shortage Cases by Product"), historical: _t("Proposed vs Approved vs Applied — Selected Product"),
             priority: _t("Affected Customers by Current Priority"), trend: _t("Allocation Activity by Event Date") };
+        this.historicalCards = [
+            { key: "approved_batches", label: _t("Approval Activity — Batches") },
+            { key: "overridden_batches", label: _t("Approved Batches With Overrides") },
+            { key: "override_rate", label: _t("Override Rate %") },
+            { key: "rejected_batches", label: _t("Rejection Activity — Batches") },
+            { key: "closed_batches", label: _t("Closure Activity — Batches") },
+        ];
         onWillStart(() => this.initialize());
         onWillDestroy(() => this.latest.invalidate());
     }
@@ -94,6 +101,19 @@ export class AllocationDashboard extends Component {
         } finally {
             if (this.latest.current(generation)) this.state.loading = false;
         }
+    }
+    async findCustomers() {
+        const company = this.state.filters.company_id;
+        this.state.searchingCustomers = true;
+        try {
+            const options = await this.orm.call("gt.allocation.reporting", "search_customers", [this.state.customerQuery, company]);
+            if (company !== this.state.filters.company_id) return;
+            const selected = this.state.options.customers.find(row => row.id === this.state.filters.customer_id);
+            this.state.options.customers = selected && !options.some(row => row.id === selected.id) ? [selected, ...options] : options;
+            this.state.options.customer_limit = false;
+        } catch {
+            this.notification.add(_t("Enter at least two characters and select an authorized company. Customer search returns at most 50 matches."), { type: "warning" });
+        } finally { this.state.searchingCustomers = false; }
     }
     async changeFilter(key, event) {
         const value = event.target.value;
@@ -160,7 +180,15 @@ export class AllocationDashboard extends Component {
     get workflowLabels() { return this.state.data.workflow.map(r => r.label); }
     get workflowDatasets() { return [{ label: _t("Batches"), data: this.state.data.workflow.map(r => r.count), backgroundColor: "#2864d7" }]; }
     get shortageLabels() { return this.state.data.live.slice(0, 12).map(r => `${r.product} / ${r.warehouse}`); }
-    get shortageDatasets() { return [{ label: _t("Shortage Cases"), data: this.state.data.live.slice(0, 12).map(r => r.shortage > 0 ? 1 : 0), backgroundColor: "#df861f" }]; }
+    get shortageDatasets() {
+        const rows = this.state.data.live.slice(0, 12);
+        if (this.state.data.quantities) return [
+            { label: _t("Eligible Unmet Demand"), data: rows.map(r => r.pending), backgroundColor: "#8b96aa" },
+            { label: _t("Unreserved Stock"), data: rows.map(r => r.available), backgroundColor: "#238345" },
+            { label: _t("Current Shortage"), data: rows.map(r => r.shortage), backgroundColor: "#df861f" },
+        ];
+        return [{ label: _t("Shortage Cases"), data: rows.map(r => r.shortage > 0 ? 1 : 0), backgroundColor: "#df861f" }];
+    }
     get historyLabels() { return this.state.data.historical_groups.map(r => `${r.product} (${r.uom})`); }
     get historyDatasets() { return [
         { label: _t("Proposed"), data: this.state.data.historical_groups.map(r => r.proposed), backgroundColor: "#8b96aa" },

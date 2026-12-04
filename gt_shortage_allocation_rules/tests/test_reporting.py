@@ -71,7 +71,7 @@ class TestReporting(AllocationCase):
             self.env['gt.allocation.engine'].with_user(self.auditor)._calculate(self.env.company, self.warehouse, self.product)
 
     def test_reporting_unauthorized_rpc_and_export(self):
-        for method, args in [('dashboard', [{}]), ('filter_options', []), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
+        for method, args in [('dashboard', [{}]), ('filter_options', []), ('search_customers', ['Dealer']), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
             with self.subTest(method=method), self.assertRaises(AccessError):
                 getattr(self.env['gt.allocation.reporting'].with_user(self.stranger), method)(*args)
 

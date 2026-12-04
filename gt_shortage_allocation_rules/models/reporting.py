@@ -44,6 +44,15 @@ class Reporting(models.AbstractModel):
     _description = 'Shortage Allocation Reporting Service'
 
     @api.model
+    def search_customers(self, query, company_id=None):
+        values = self._filters({'company_id': company_id})
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 80:
+            raise ValidationError(_('Enter between 2 and 80 characters to find a commercial customer.'))
+        records = self.env['res.partner'].search([('parent_id', '=', False), ('name', 'ilike', query.strip()),
+            '|', ('company_id', '=', False), ('company_id', '=', values['company_id'].id)], limit=50)
+        return [dict(id=record.id, name=record.display_name) for record in records]
+
+    @api.model
     def filter_options(self, company_id=None):
         values = self._filters({'company_id': company_id})
         company = values['company_id']
@@ -148,15 +157,17 @@ class Reporting(models.AbstractModel):
         for field in ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at', 'rejected_at', 'cancelled_at', 'closed_at'):
             dated += ['&', (field, '>=', start), (field, '<', end)]
         batches = self._complete('gt.allocation.batch', domain + dated)
+        line_domain = [('batch_id', 'in', batches.ids)]
+        if values['customer_id']:
+            line_domain.append(('commercial_partner_id', '=', values['customer_id'].id))
+        if values['priority_id']:
+            line_domain.append(('customer_priority_snapshot', '=', values['priority_id'].name))
+        lines_by_batch = defaultdict(list)
+        for line in self._complete('gt.allocation.line', line_domain):
+            lines_by_batch[line.batch_id.id].append(line.id)
         result, trend = [], defaultdict(Counter)
         for batch in batches:
-            lines = batch.line_ids
-            lines.check_access('read')
-            if values['customer_id']:
-                lines = lines.filtered(lambda line: line.commercial_partner_id == values['customer_id'])
-            if values['priority_id']:
-                # Existing history captures the priority label, not its ID.
-                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].name)
+            lines = self.env['gt.allocation.line'].browse(lines_by_batch[batch.id])
             if not lines:
                 continue
             activity = {key: bool(batch[key] and start <= batch[key] < end) for key in
@@ -200,6 +211,8 @@ class Reporting(models.AbstractModel):
                 continue
             try:
                 calculation = self.env['gt.allocation.reporting.engine'].with_company(values['company_id'])._collect(values['company_id'], warehouse, product)
+                if len(calculation['rows']) + len(seen_moves) > LIMIT:
+                    raise ValidationError(_('Live reporting exceeds 5,000 native moves. Select a product or warehouse.'))
                 locations = {(product.id, location) for location in calculation['locations']}
                 move_ids = {row['id'] if 'id' in row else row['move'] for row in calculation['rows']}
                 if locations & seen_locations or move_ids & seen_moves:
@@ -252,6 +265,11 @@ class Reporting(models.AbstractModel):
                         pending=float(customer['unmet']), coverage=ratio(customer['reserved'], customer['outstanding']),
                         orders=customer['order_count'], earliest=customer['scheduled'] or '',
                         batches=', '.join(own_grants.batch_id.mapped('name')), delivered=sum(own_grants.mapped('consumed_qty')),
+                        actions=[dict(label=_('Sales Orders'), action=self._action('sale.order', moves.sale_line_id.order_id.ids)),
+                            dict(label=_('Sales Order Lines'), action=self._action('sale.order.line', moves.sale_line_id.ids)),
+                            dict(label=_('Delivery Orders'), action=self._action('stock.picking', moves.picking_id.ids)),
+                            dict(label=_('Applied Allocations'), action=self._action('gt.allocation.batch', own_grants.batch_id.ids)),
+                            dict(label=_('Current Entitlements'), action=self._action('gt.allocation.entitlement', own_grants.ids))],
                         move_ids=moves.ids, order_ids=moves.sale_line_id.order_id.ids, picking_ids=moves.picking_id.ids))
                     for source in customer['rows']:
                         move = self.env['stock.move'].browse(source['move'])
@@ -363,7 +381,7 @@ class Reporting(models.AbstractModel):
                     [row for row in live if row['shortage'] > 0 and (row['warehouse_id'], row['product_id']) not in active_pools],
                     _('Analyze the full scope and generate a new simulation.')),
                 ('normal', _('Normal-stock Release Review Candidates'),
-                    [row for row in live if row['pending'] > 0 and row['available'] >= row['pending'] and not row['requires_review'] and (row['warehouse_id'], row['product_id']) not in active_pools],
+                    [row for row in live if row['pending'] > 0 and row['available'] >= row['pending'] and not row['requires_review'] and not row['blocking_exceptions'] and (row['warehouse_id'], row['product_id']) not in active_pools],
                     _('Open the managed scope and review the separate normal-stock confirmation.'))]:
             queues.append(dict(key=key, label=label, count=len(records) if not diagnostics else None, advice=advice,
                 oldest='', action=service._action('gt.allocation.scope', [row['id'] for row in records])))
@@ -376,7 +394,7 @@ class Reporting(models.AbstractModel):
         # No mixed-product quantity card, even when UoM display labels match.
         quantity = None
         if len(product_ids) == 1 and not diagnostics:
-            quantity = {key: sum(r[key] for r in live) for key in ('outstanding', 'reserved', 'pending', 'available', 'shortage', 'protected')}
+            quantity = {key: sum(r[key] for r in live) for key in ('outstanding', 'reserved', 'pending', 'available', 'shortage', 'protected', 'pool_reservations')}
             quantity.update(uom=live[0]['uom'], coverage=ratio(quantity['reserved'], quantity['outstanding']))
         historic_groups = defaultdict(lambda: dict(proposed=0, approved=0, applied=0, execution_approved=0))
         for row in history:
