@@ -108,6 +108,14 @@ class TestReporting(AllocationCase):
             self.env['gt.allocation.reporting'].with_user(self.manager).export_csv('customers', {'product_id': self.product.id})
         with self.assertRaises(AccessError):
             self.env['report.gt_shortage_allocation_rules.allocation_summary'].with_user(self.manager)._get_report_values(batch.ids)
+        restriction.unlink()
+        self.env['ir.access'].create({'name': 'Historical reporting product restriction',
+            'model_id': self.env['ir.model']._get_id('product.product'), 'operation': 'r',
+            'domain': repr([('id', '!=', self.product.id)])})
+        service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        with self.assertRaises(AccessError):
+            service._history(service._filters({}))
+        self.assertFalse(self.env['gt.allocation.performance.report'].with_user(self.manager).search([('batch_id', '=', batch.id)]))
 
     def test_reporting_performance_view_read_only_and_unique(self):
         batch = self.approved()
