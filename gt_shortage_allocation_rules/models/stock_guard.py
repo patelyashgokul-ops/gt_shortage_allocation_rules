@@ -288,7 +288,9 @@ class MoveLine(models.Model):
         managed_actor(self.env, moves._gt_holds())
         with self.env.cr.savepoint(), capability('quant', holds=moves._gt_holds().ids, scopes=moves._gt_holds().scope_id):
             records = super().create(values)
+            records.move_id._gt_enroll_new()
             holds = records._gt_holds()
+            managed_actor(self.env, holds)
             if any(line.state in ('done', 'cancel') and not permitted({'done'}, line.move_id.sudo().gt_allocation_hold_id.id)
                    for line in records if line.move_id.sudo().gt_allocation_hold_id):
                 raise ValidationError('Completed managed deliveries cannot acquire additional move lines.')
@@ -319,7 +321,9 @@ class MoveLine(models.Model):
                 raise ValidationError('Prepare a native partial quantity on the move, or request manager controlled release.')
         with self.env.cr.savepoint(), capability('quant', holds=holds.ids, scopes=holds.scope_id):
             result = super().write(values)
+            self.move_id._gt_enroll_new()
             holds |= self._gt_holds()
+            managed_actor(self.env, holds)
             if holds and not all(permitted({'done', 'cancel', 'demand'}, h.id) for h in holds):
                 holds._assert_limit()
                 if not all(permitted({'release', 'execute', 'probe', 'assignment'}, h.id) for h in holds):

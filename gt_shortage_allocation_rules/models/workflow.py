@@ -470,6 +470,9 @@ class ExceptionRecord(models.Model):
     severity = fields.Selection([('information', 'Information'), ('warning', 'Warning'), ('blocking', 'Blocking')], required=True)
     description = fields.Text(required=True)
     detected_at = fields.Datetime(required=True)
+    expected_quantity = fields.Float(readonly=True)
+    actual_quantity = fields.Float(readonly=True)
+    stock_move_id = fields.Many2one('stock.move', check_company=True, readonly=True, ondelete='restrict')
     corrective_action = fields.Text()
     resolved = fields.Boolean()
     resolution_notes = fields.Text()
@@ -492,7 +495,9 @@ class ExceptionRecord(models.Model):
 
     def _detect(self, batch, code, description, severity):
         return super(ExceptionRecord, self.sudo()).create(dict(batch_id=batch.id, code=code, description=description,
-            severity=severity, detected_at=fields.Datetime.now(), corrective_action='Correct the condition, check freshness, and create a replacement if source inputs changed.'))
+            severity=severity, detected_at=fields.Datetime.now(), expected_quantity=batch.approved_allocation_quantity,
+            actual_quantity=batch.actual_reserved_quantity if batch.state in ('applied', 'closed') else 0,
+            corrective_action='Review the affected native demand and reservation evidence. Reconcile drift or correct the source; material changes require a new simulation and manager approval.'))
 
     def _resolve(self, notes):
         super(ExceptionRecord, self.sudo()).write(dict(resolved=True, resolution_notes=notes, resolved_by=self.env.uid, resolved_at=fields.Datetime.now()))
