@@ -106,7 +106,7 @@ class AllocationEngine(models.AbstractModel):
         moves.picking_id.check_access('read')
         moves.sale_line_id.check_access('read')
         moves.sale_line_id.order_id.check_access('read')
-        moves.move_line_ids.check_access('read')
+        self._complete('stock.move.line', [('move_id', 'in', moves.ids)])
         partners = moves.sale_line_id.order_id.partner_id.commercial_partner_id
         partners.check_access('read')
         rows, excluded, move_inputs = [], [], []
@@ -120,17 +120,23 @@ class AllocationEngine(models.AbstractModel):
             sale, lines = move.sale_line_id, move.move_line_ids
             order = sale.order_id
             reason = None
-            if not sale or order.state != 'sale' or order.warehouse_id != warehouse or sale.product_id != product:
+            if (not sale or order.state != 'sale' or order.company_id != company or order.warehouse_id != warehouse or
+                    sale.product_id != product or move.picking_id.company_id != company or
+                    move.picking_id.partner_id.commercial_partner_id != order.partner_id.commercial_partner_id):
                 reason = 'unsupported_sale_demand'
             elif (move.state not in ('confirmed', 'partially_available', 'assigned') or move.location_id not in locations or
                   move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or
                   move.move_orig_ids or move.move_dest_ids or move.origin_returned_move_id or move.is_scrap):
                 reason = 'unsupported_delivery_configuration'
+            elif (not move.rule_id or move.rule_id.action != 'pull' or move.rule_id.procure_method != 'make_to_stock' or
+                  move.rule_id.picking_type_id != warehouse.out_type_id or move.rule_id.location_src_id != warehouse.lot_stock_id or
+                  move.rule_id.location_dest_id.usage != 'customer' or (move.warehouse_id and move.warehouse_id != warehouse)):
+                reason = 'unsupported_procurement_rule'
             elif move.picked or any(lines.mapped('picked')):
                 reason = 'picked_demand'
             elif move.restrict_partner_id or move.picking_id.owner_id or any(lines.mapped('owner_id')) or any(lines.mapped('package_id')) or any(lines.mapped('result_package_id')) or any(lines.mapped('lot_id')):
                 reason = 'unsupported_ownership_or_package'
-            elif root(move.uom_id) != root(product.uom_id):
+            elif root(move.uom_id) != root(product.uom_id) or root(sale.uom_id) != root(product.uom_id):
                 reason = 'incompatible_uom'
             else:
                 try:
@@ -148,6 +154,12 @@ class AllocationEngine(models.AbstractModel):
                 sale=sale.id, order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
                 partner=order.partner_id.commercial_partner_id.id, date=str(move.picking_id.scheduled_date or ''),
                 order_date=str(order.date_order or ''), uom=move.uom_id.id, factor=move.uom_id.factor,
+                sale_uom=sale.uom_id.id, sale_factor=sale.uom_id.factor, owner=move.restrict_partner_id.id,
+                picking_owner=move.picking_id.owner_id.id, picking_partner=move.picking_id.partner_id.id,
+                rule=[move.rule_id.id, move.rule_id.action, move.rule_id.procure_method, move.rule_id.location_src_id.id,
+                      move.rule_id.location_dest_id.id, move.rule_id.picking_type_id.id],
+                lines=[(ml.id, ml.location_id.id, ml.location_dest_id.id, ml.owner_id.id, ml.package_id.id, ml.result_package_id.id,
+                        ml.lot_id.id, ml.picked, ml.uom_id.id, ml.uom_id.factor, number(ml.quantity_product_uom)) for ml in lines.sorted('id')],
                 routes=sorted((move.route_ids | sale.route_ids).ids), reason=reason)
             move_inputs.append(raw)
             if reason:
@@ -180,7 +192,7 @@ class AllocationEngine(models.AbstractModel):
             priorities=[(p.id, p.allocation_priority_id.id, p.allocation_priority_id.sequence, p.allocation_priority_id.active) for p in partners.sorted('id')],
             quants=[(q.id, q.location_id.id, number(q.quantity), number(q.reserved_quantity), q.owner_id.id, q.package_id.id, q.lot_id.id) for q in quants],
             reservation_lines=[(ml.id, ml.move_id.id, ml.location_id.id, number(ml.quantity_product_uom), ml.picked, ml.owner_id.id, ml.package_id.id, ml.lot_id.id) for ml in reservation_lines],
-            moves=move_inputs, rows=rows)
+            moves=move_inputs, rows=[{k:v for k,v in r.items() if k != 'priority_name'} for r in rows])
         try:
             result = calculate(pool, rows, policy.strategy, quantum, {q.partner_id.id: q.percentage for q in quotas})
         except (ValueError, AssertionError) as exc:

@@ -65,10 +65,11 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         row['redistributed'] = Decimal(0)
         moves.append(row)
         c = customers.setdefault(row['partner'], dict(partner=row['partner'], priority=row['priority'], scheduled=None,
-                                                      demand=Decimal(0), grant=Decimal(0), initial=Decimal(0), rows=[]))
+                                                      demand=Decimal(0), unmet=Decimal(0), grant=Decimal(0), initial=Decimal(0), rows=[]))
         if row.get('scheduled') and (not c['scheduled'] or row['scheduled'] < c['scheduled']):
             c['scheduled'] = row['scheduled']
         c['demand'] += row['capacity']
+        c['unmet'] += row['unmet']
         c['rows'].append(row)
     if len({r['move'] for r in moves}) != len(moves):
         raise ValueError('Duplicate move')
@@ -86,8 +87,8 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         priority_grants(budget)
     else:
         if strategy == 'proportional':
-            total = sum((c['demand'] for c in ordered), Decimal(0))
-            exact = {c['partner']: budget * c['demand'] / total if total else Decimal(0) for c in ordered}
+            total = sum((c['unmet'] for c in ordered), Decimal(0))
+            exact = {c['partner']: budget * c['unmet'] / total if total else Decimal(0) for c in ordered}
             initial_budget = budget
         else:
             # Quotas are shares of allocatable stock, including absent customers.

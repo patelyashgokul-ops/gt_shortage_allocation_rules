@@ -17,7 +17,7 @@ class GenerateWizard(models.TransientModel):
     product_uom_id = fields.Many2one(related='product_id.uom_id')
     physical = fields.Float(readonly=True)
     protected = fields.Float(readonly=True)
-    pool = fields.Float(readonly=True)
+    eligible_pool = fields.Float(readonly=True)
     outstanding = fields.Float(readonly=True)
     unmet = fields.Float(readonly=True)
     shortage = fields.Float(readonly=True)
@@ -44,6 +44,7 @@ class GenerateWizard(models.TransientModel):
         self.check_access('write')
         result = self.env['gt.allocation.engine']._calculate(self.company_id, self.warehouse_id, self.product_id)
         values = {k: float(result[k]) for k in ('physical', 'protected', 'pool', 'outstanding', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'fill_rate', 'coverage')}
+        values['eligible_pool'] = values.pop('pool')
         values.update(excluded_count=len(result['exclusions']), diagnostics=result['exclusions'], configuration_exceptions=0)
         values['line_ids'] = [fields.Command.clear()]
         for row in result['rows']:

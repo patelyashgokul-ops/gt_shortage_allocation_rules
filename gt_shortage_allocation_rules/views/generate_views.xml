@@ -12,7 +12,7 @@
                     <field name="strategy"/><field name="revision"/><field name="product_uom_id"/>
                 </group>
                 <group string="Read-only calculation">
-                    <field name="physical"/><field name="protected"/><field name="pool"/>
+                    <field name="physical"/><field name="protected"/><field name="eligible_pool"/>
                     <field name="outstanding"/><field name="unmet"/><field name="shortage"/>
                     <field name="allocated"/><field name="remaining"/><field name="unused"/>
                     <field name="fill_rate" string="Proposed additional allocation fill rate (%)"/>
