@@ -15,7 +15,7 @@ def number(value):
     try:
         return _number(value)
     except ValueError as exc:
-        raise ValidationError(_lt('Invalid stock or demand quantity: %s. Reconcile the source record before calculating.') % str(exc)) from exc
+        raise ValidationError(_lt('Invalid stock or demand quantity: %s. Reconcile the source record before calculating.', str(exc))) from exc
 
 
 class AllocationEngine(models.AbstractModel):
@@ -144,6 +144,10 @@ class AllocationEngine(models.AbstractModel):
                   move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or
                   move.move_orig_ids or move.move_dest_ids or move.origin_returned_move_id or move.is_scrap):
                 reason = 'unsupported_delivery_configuration'
+            elif move.location_id != warehouse.lot_stock_id:
+                # A bin-restricted move cannot consume the warehouse-wide pool.
+                # Root-source native moves can gather stock from all eligible bins.
+                reason = 'unsupported_source_restriction'
             elif (not move.rule_id or move.rule_id.action != 'pull' or move.rule_id.procure_method != 'make_to_stock' or
                   move.rule_id.picking_type_id != warehouse.out_type_id or move.rule_id.location_src_id != warehouse.lot_stock_id or
                   move.rule_id.location_dest_id.usage != 'customer' or (move.warehouse_id and move.warehouse_id != warehouse)):

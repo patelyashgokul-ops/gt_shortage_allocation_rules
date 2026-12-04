@@ -64,6 +64,11 @@ class TestEngine(AllocationCase):
         result = self.collect()
         self.assertEqual(result['physical'], 5)
         self.assertEqual(result['pool'], 5)
+        restricted_move = self.delivery_moves(self.sale())
+        restricted_move.location_id = child
+        result = self.collect()
+        self.assertEqual(result['unmet'],0)
+        self.assertEqual(result['exclusions'][0]['code'],'unsupported_source_restriction')
 
     def test_zero_negative_stock(self):
         self.sale()

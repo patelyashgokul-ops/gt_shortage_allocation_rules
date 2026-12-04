@@ -182,7 +182,7 @@ class Line(models.Model):
             wh = batch.warehouse_id
             if move.restrict_partner_id or move.picking_id.owner_id or move.move_line_ids.filtered('owner_id'):
                 raise ValidationError('Third-party-owned demand and reservations are not supported.')
-            if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or not move.location_id.parent_path.startswith(wh.lot_stock_id.parent_path) or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
+            if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or move.location_id != wh.lot_stock_id or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
                 raise ValidationError('Unsupported demand cannot be included.')
             for name in quantities:
                 value = rec[name]
