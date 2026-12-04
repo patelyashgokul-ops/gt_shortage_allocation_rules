@@ -75,4 +75,12 @@
     <field name="name">allocation.line.operations.list</field><field name="model">gt.allocation.line</field><field name="inherit_id" ref="view_line_list"/>
     <field name="arch" type="xml"><xpath expr="//field[@name='state']" position="before"><field name="proposed_qty"/><field name="reviewed_qty"/><field name="approved_qty"/><field name="actual_reserved_qty"/><field name="current_managed_reserved"/><field name="delivered_qty"/><field name="released_qty"/><field name="pending_demand"/></xpath></field>
   </record>
+  <record id="view_batch_operational_columns" model="ir.ui.view">
+    <field name="name">allocation.batch.operations.columns</field><field name="model">gt.allocation.batch</field><field name="inherit_id" ref="view_batch_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='actual_reserved_quantity']" position="attributes"><attribute name="string">Historically Applied Native Reservation</attribute></xpath>
+      <xpath expr="//field[@name='line_ids']/list" position="inside"><field name="actual_reserved_qty"/><field name="current_managed_reserved"/><field name="delivered_qty"/><field name="released_qty"/><field name="pending_demand"/></xpath>
+      <xpath expr="//field[@name='state']" position="attributes"><attribute name="statusbar_visible">draft,simulated,submitted,approved,applied,closed</attribute></xpath>
+    </field>
+  </record>
 </odoo>

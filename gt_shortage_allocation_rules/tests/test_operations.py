@@ -71,6 +71,10 @@ class TestOperations(AllocationCase):
         self.assertEqual(batch.state, 'applied')
         self.assertEqual(batch.actual_reserved_quantity, 60)
         self.assertEqual(sum(batch.line_ids.stock_move_id.mapped('quantity')), 60)
+        self.assertEqual(sum(batch.entitlement_ids.mapped('applied_qty')), 60)
+        self.assertEqual(batch.current_managed_reserved, 60)
+        batch.action_apply()
+        self.assertEqual(sum(batch.line_ids.stock_move_id.mapped('quantity')), 60)
 
     def test_operations_activation_confirmation_scheduler_and_safe_configuration(self):
         self.stock_fixture(self.warehouse, self.product, 200)
@@ -174,10 +178,6 @@ class TestOperations(AllocationCase):
         self.assertEqual(move.quantity, 1)
         self.assertEqual(move.product_uom_qty, 2)
         self.assertEqual(batch.actual_reserved_quantity, 12)
-        self.assertEqual(sum(batch.entitlement_ids.mapped('applied_qty')), 60)
-        self.assertEqual(batch.current_managed_reserved, 60)
-        batch.action_apply()
-        self.assertEqual(sum(batch.line_ids.stock_move_id.mapped('quantity')), 60)
 
     def test_operations_unapplied_approval_is_not_reservation_right(self):
         batch, move = self.single()
