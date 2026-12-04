@@ -1,0 +1,169 @@
+import { Component, onWillStart, onWillDestroy, proxy, useProps } from "@odoo/owl";
+import { registry } from "@web/core/registry";
+import { useService } from "@web/core/utils/hooks";
+import { useChart } from "@web/core/utils/chart_hook";
+import { formatFloat } from "@web/views/fields/formatters";
+import { _t } from "@web/core/l10n/translation";
+import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
+
+export class AllocationChart extends Component {
+    static template = "gt_shortage_allocation_rules.Chart";
+    props = useProps(["labels", "datasets", "title", "horizontal?"]);
+    setup() {
+        this.chart = useChart(() => ({
+            type: "bar",
+            data: { labels: this.props.labels, datasets: this.props.datasets },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                indexAxis: this.props.horizontal ? "y" : "x",
+                scales: { x: { stacked: !!this.props.horizontal }, y: { stacked: !!this.props.horizontal, beginAtZero: true } },
+                plugins: { legend: { display: true }, title: { display: true, text: this.props.title } },
+            },
+        }));
+    }
+}
+
+// The monotonically increasing generation also invalidates pending work when
+// destroyed or when company changes. Old successes AND errors are discarded.
+export class LatestRequest {
+    generation = 0;
+    next() { return ++this.generation; }
+    current(value) { return value === this.generation; }
+    invalidate() { this.generation++; }
+}
+
+export class AllocationDashboard extends Component {
+    static template = "gt_shortage_allocation_rules.Dashboard";
+    static components = { AllocationChart };
+    props = useProps(standardActionServiceProps);
+    setup() {
+        this.orm = useService("orm");
+        this.action = useService("action");
+        this.notification = useService("notification");
+        this.latest = new LatestRequest();
+        this.state = proxy({ loading: true, error: "", data: null, options: null,
+            tab: "live", filters: {}, exporting: false });
+        this.tabs = [
+            { key: "live", label: _t("Shortage Analysis") },
+            { key: "customers", label: _t("Customer Allocation") },
+            { key: "pending", label: _t("Pending Demand") },
+            { key: "history", label: _t("Allocation Performance") },
+            { key: "reconciliation", label: _t("Reservation Reconciliation") },
+            { key: "exceptions", label: _t("Exceptions") },
+        ];
+        this.recordFilters = [
+            { key: "company_id", source: "companies", label: _t("Company") },
+            { key: "warehouse_id", source: "warehouses", label: _t("Warehouse") },
+            { key: "product_id", source: "products", label: _t("Product") },
+            { key: "category_id", source: "categories", label: _t("Product Category") },
+            { key: "customer_id", source: "customers", label: _t("Customer (customer analysis)") },
+            { key: "priority_id", source: "priorities", label: _t("Customer Priority (customer analysis)") },
+        ];
+        onWillStart(() => this.initialize());
+        onWillDestroy(() => this.latest.invalidate());
+    }
+    async initialize() {
+        try {
+            this.state.options = await this.orm.call("gt.allocation.reporting", "filter_options", []);
+            this.state.filters.company_id = this.state.options.company_id;
+            await this.refresh();
+        } catch {
+            this.state.error = _t("Unable to load reporting. Check allocation permissions and native stock access, then refresh.");
+            this.state.loading = false;
+        }
+    }
+    async refresh() {
+        const generation = this.latest.next();
+        this.state.loading = true;
+        this.state.data = null;
+        this.state.error = "";
+        try {
+            const data = await this.orm.call("gt.allocation.reporting", "dashboard", [JSON.parse(JSON.stringify(this.state.filters))]);
+            if (this.latest.current(generation)) this.state.data = data;
+        } catch {
+            if (this.latest.current(generation)) this.state.error = _t("Reporting unavailable. Review your filters, company permissions and source configuration, then refresh.");
+        } finally {
+            if (this.latest.current(generation)) this.state.loading = false;
+        }
+    }
+    async changeFilter(key, event) {
+        const value = event.target.value;
+        this.state.filters[key] = key.endsWith("_id") ? (value ? Number(value) : false) : value;
+        if (key === "company_id") {
+            this.latest.invalidate();
+            this.state.data = null;
+            this.state.loading = true;
+            this.state.filters = { company_id: Number(value) };
+            const generation = this.latest.next();
+            try {
+                const options = await this.orm.call("gt.allocation.reporting", "filter_options", [Number(value)]);
+                if (!this.latest.current(generation)) return;
+                this.state.options = options;
+            } catch {
+                if (this.latest.current(generation)) {
+                    this.state.error = _t("Company scope unavailable. Check active company permissions.");
+                    this.state.loading = false;
+                }
+                return;
+            }
+        }
+        await this.refresh();
+    }
+    fmt(value) { return value === null || value === undefined ? _t("Not Applicable") : formatFloat(value, { digits: [16, 2] }); }
+    metric(value) { return value === null || value === undefined ? _t("Unavailable") : String(value); }
+    open(action) { return this.action.doAction(action); }
+    openRow(row) {
+        const model = { live: "gt.allocation.scope", customers: "res.partner", pending: "stock.move", history: "gt.allocation.batch", reconciliation: "gt.allocation.entitlement", exceptions: "gt.allocation.exception" }[this.state.tab];
+        return this.open({ type: "ir.actions.act_window", res_model: model, res_id: row.customer_id || row.id, views: [[false, "form"]] });
+    }
+    simulate() {
+        return this.open({ type: "ir.actions.act_window", res_model: "gt.allocation.generate.wizard", views: [[false, "form"]], target: "new",
+            context: { default_company_id: this.state.filters.company_id, default_warehouse_id: this.state.filters.warehouse_id, default_product_id: this.state.filters.product_id } });
+    }
+    async exportCsv() {
+        this.state.exporting = true;
+        try {
+            const result = await this.orm.call("gt.allocation.reporting", "export_csv", [this.state.tab, JSON.parse(JSON.stringify(this.state.filters))]);
+            const url = URL.createObjectURL(new Blob([result.content], { type: "text/csv;charset=utf-8" }));
+            const link = document.createElement("a");
+            link.href = url; link.download = result.filename; link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+            this.notification.add(_t("Export unavailable. Narrow the filters or resolve unavailable scopes."), { type: "warning" });
+        } finally { this.state.exporting = false; }
+    }
+    async customerPdf() {
+        try {
+            const action = await this.orm.call("gt.allocation.reporting", "customer_report_action", [JSON.parse(JSON.stringify(this.state.filters))]);
+            await this.open(action);
+        } catch { this.notification.add(_t("Select one authorized customer and a supported reporting scope."), { type: "warning" }); }
+    }
+    get customerLabels() { return this.state.data.customers.slice(0, 12).map(r => `${r.customer} / ${r.product} (${r.uom})`); }
+    get customerDatasets() {
+        return [
+            { label: _t("Current Reservation"), data: this.state.data.customers.slice(0, 12).map(r => r.reserved), backgroundColor: "#2864d7" },
+            { label: _t("Pending Unreserved Demand"), data: this.state.data.customers.slice(0, 12).map(r => r.pending), backgroundColor: "#df861f" },
+        ];
+    }
+    get workflowLabels() { return this.state.data.workflow.map(r => r.label); }
+    get workflowDatasets() { return [{ label: _t("Batches"), data: this.state.data.workflow.map(r => r.count), backgroundColor: "#2864d7" }]; }
+    get columns() {
+        const common = [["company", _t("Company")], ["warehouse", _t("Warehouse")], ["product", _t("Product")], ["uom", _t("UoM")]];
+        const fields = {
+            live: [["physical", _t("Physical Stock")], ["pool_reservations", _t("All Pool Reservations")], ["available", _t("Unreserved Stock")], ["outstanding", _t("Outstanding Demand")], ["reserved", _t("Demand Reservation")], ["pending", _t("Unmet Demand")], ["shortage", _t("Shortage")], ["coverage", _t("Coverage %")]],
+            customers: [["customer", _t("Customer")], ["priority", _t("Current Priority")], ["quota", _t("Current Quota %")], ["outstanding", _t("Outstanding Demand")], ["protected", _t("Protected Coverage")], ["managed", _t("Managed Reservation")], ["reserved", _t("Total Reservation")], ["pending", _t("Pending Demand")], ["coverage", _t("Coverage %")], ["orders", _t("Orders")]],
+            pending: [["customer", _t("Customer")], ["order", _t("Sales Order")], ["picking", _t("Delivery")], ["scheduled", _t("Scheduled (UTC)")], ["overdue", _t("Overdue")], ["outstanding", _t("Outstanding")], ["reserved", _t("Reserved")], ["pending", _t("Pending")], ["hold", _t("Managed Hold")], ["reason", _t("Blocking Reason")]],
+            history: [["reference", _t("Allocation")], ["state", _t("State")], ["revision", _t("Policy Revision")], ["proposed", _t("Simulation Activity")], ["approved", _t("Approval Activity")], ["applied", _t("Successful Execution Activity")], ["unapplied_approval", _t("Unapplied Approval")], ["approval_hours", _t("Approval Hours")], ["execution_hours", _t("Execution Hours")]],
+            reconciliation: [["reference", _t("Allocation")], ["customer", _t("Customer")], ["applied", _t("Historical Applied")], ["reserved", _t("Current Managed Reservation")], ["delivered", _t("Attributed Delivered")], ["released", _t("Released")], ["remaining", _t("Remaining Authorization")], ["status", _t("Status")], ["reason", _t("Exception Reason")]],
+            exceptions: [["code", _t("Code")], ["severity", _t("Severity")], ["description", _t("Description")], ["detected", _t("Detected (UTC)")], ["resolved", _t("Resolved")], ["advice", _t("Recommended Action")]],
+        };
+        return [...common, ...fields[this.state.tab]].map(([key, label]) => ({ key, label }));
+    }
+    cell(row, key) {
+        const value = row[key];
+        if (typeof value === "number") return this.fmt(value);
+        if (typeof value === "boolean") return value ? _t("Yes") : _t("No");
+        return value === null ? _t("Not Applicable") : value || "—";
+    }
+}
+registry.category("actions").add("gt_shortage_allocation_dashboard", AllocationDashboard);

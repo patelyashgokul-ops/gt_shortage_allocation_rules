@@ -1,0 +1,69 @@
+<templates xml:space="preserve">
+    <t t-name="gt_shortage_allocation_rules.Chart">
+        <div class="gt_allocation_chart"><canvas t-ref="chart.ref" role="img" t-att-aria-label="props.title"/></div>
+    </t>
+    <t t-name="gt_shortage_allocation_rules.Dashboard">
+        <div class="gt_allocation_dashboard h-100 overflow-auto p-3 p-md-4">
+            <header class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+                <div><h1>Shortage Allocation Control Center</h1><p class="text-muted">Current inventory and historical allocation activity</p></div>
+                <div class="d-flex gap-2 align-items-start">
+                    <button class="btn btn-primary" t-on-click="refresh" t-att-disabled="state.loading">Refresh</button>
+                    <button t-if="state.data?.can_simulate" class="btn btn-outline-primary" t-on-click="simulate">Analyze and Simulate</button>
+                </div>
+            </header>
+            <section class="gt_allocation_filters" t-if="state.options" aria-label="Reporting filters">
+                <label t-foreach="recordFilters" t-as="filter" t-key="filter.key" class="form-label">
+                    <t t-esc="filter.label"/>
+                    <select class="form-select" t-att-value="state.filters[filter.key] || ''" t-on-change="(ev) => this.changeFilter(filter.key, ev)">
+                        <option t-if="filter.key !== 'company_id'" value="">All</option>
+                        <option t-foreach="state.options[filter.source]" t-as="option" t-key="option.id" t-att-value="option.id"><t t-esc="option.name"/></option>
+                    </select>
+                </label>
+                <label class="form-label">Strategy<select class="form-select" t-on-change="(ev) => this.changeFilter('strategy', ev)"><option value="">All</option><option value="priority">Priority</option><option value="quota">Quota</option><option value="proportional">Proportional</option></select></label>
+                <label class="form-label">Workflow State (batch queues)<select class="form-select" t-on-change="(ev) => this.changeFilter('state', ev)"><option value="">All</option><option value="simulated">Simulated</option><option value="submitted">Submitted</option><option value="approved">Approved</option><option value="applied">Applied</option><option value="stale">Stale</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option><option value="closed">Closed</option></select></label>
+                <label class="form-label">Historical From<input type="date" class="form-control" t-on-change="(ev) => this.changeFilter('date_from', ev)"/></label>
+                <label class="form-label">Historical To<input type="date" class="form-control" t-on-change="(ev) => this.changeFilter('date_to', ev)"/></label>
+            </section>
+            <p class="small text-muted">Dates affect historical activity only. Customer and priority filters affect customer analysis and historical lines; stock pool and shortage always cover the complete managed scope. Live stock can change after refresh.</p>
+            <p t-if="state.options?.customer_limit" class="alert alert-info">Customer selector shows the first 200 authorized commercial contacts. Use native customer search for additional contacts.</p>
+            <div t-if="state.loading" role="status" aria-live="polite" class="alert alert-info">Loading authoritative allocation data…</div>
+            <div t-if="state.error" role="alert" class="alert alert-danger"><t t-esc="state.error"/></div>
+            <t t-if="state.data &amp;&amp; !state.loading">
+                <p class="small">Last successful refresh (UTC): <t t-esc="state.data.refreshed_at"/> · <t t-esc="state.data.company"/></p>
+                <div t-foreach="state.data.diagnostics" t-as="diagnostic" t-key="diagnostic.scope_id" class="alert alert-danger" role="alert"><strong>Requires Review: <t t-esc="diagnostic.product"/></strong> — <t t-esc="diagnostic.reason"/></div>
+                <h2>Live Metrics</h2>
+                <div class="gt_allocation_cards mb-4">
+                    <article class="gt_allocation_card"><span>Managed Products</span><strong t-esc="metric(state.data.counts.managed_products)"/></article>
+                    <article class="gt_allocation_card"><span>Shortage Cases</span><strong t-esc="metric(state.data.counts.shortage_cases)"/></article>
+                    <article class="gt_allocation_card"><span>Affected Customers</span><strong t-esc="metric(state.data.counts.customers)"/></article>
+                    <article class="gt_allocation_card"><span>Open Sales Orders</span><strong t-esc="metric(state.data.counts.orders)"/></article>
+                </div>
+                <div t-if="state.data.quantities" class="gt_allocation_cards mb-4">
+                    <article class="gt_allocation_card"><span>Outstanding Managed Demand</span><strong><t t-esc="fmt(state.data.quantities.outstanding)"/> <small t-esc="state.data.quantities.uom"/></strong></article>
+                    <article class="gt_allocation_card"><span>Current Native Reservation</span><strong><t t-esc="fmt(state.data.quantities.reserved)"/> <small t-esc="state.data.quantities.uom"/></strong></article>
+                    <article class="gt_allocation_card"><span>Pending Unreserved Demand</span><strong><t t-esc="fmt(state.data.quantities.pending)"/> <small t-esc="state.data.quantities.uom"/></strong></article>
+                    <article class="gt_allocation_card"><span>Eligible Unreserved Stock</span><strong><t t-esc="fmt(state.data.quantities.available)"/> <small t-esc="state.data.quantities.uom"/></strong></article>
+                    <article class="gt_allocation_card"><span>Reservation Coverage</span><strong><t t-esc="fmt(state.data.quantities.coverage)"/><t t-if="state.data.quantities.coverage !== null">%</t></strong></article>
+                </div>
+                <p t-else="" class="alert alert-info">Select one product for quantity KPI totals. Quantities remain separated by product and UoM in the tables.</p>
+                <h2>Action Required</h2>
+                <div class="gt_allocation_cards mb-4">
+                    <button t-foreach="state.data.queues" t-as="queue" t-key="queue.key" class="gt_allocation_card text-start" t-on-click="() => this.open(queue.action)">
+                        <span t-esc="queue.label"/><strong t-esc="queue.count"/><small t-esc="queue.advice"/><small t-if="queue.oldest">Oldest snapshot (UTC): <t t-esc="queue.oldest"/></small>
+                    </button>
+                </div>
+                <section class="gt_allocation_charts mb-4" aria-label="Allocation charts">
+                    <AllocationChart title="'Allocation Workflow Distribution'" labels="workflowLabels" datasets="workflowDatasets"/>
+                    <AllocationChart t-if="state.data.quantities &amp;&amp; state.data.customers.length" title="'Customer Reservation Coverage — selected product'" labels="customerLabels" datasets="customerDatasets" horizontal="true"/>
+                </section>
+                <details class="mb-3"><summary>Workflow chart data</summary><div class="d-flex gap-2 flex-wrap"><button t-foreach="state.data.workflow" t-as="entry" t-key="entry.state" class="btn btn-outline-secondary" t-on-click="() => this.open(entry.action)"><t t-esc="entry.label"/>: <t t-esc="entry.count"/></button></div></details>
+                <h2>Historical Activity — Separate Event Dates</h2>
+                <p class="small text-muted">Proposal uses simulation time; approval uses approval time; execution uses successful execution time. Applied history remains unchanged after delivery. Execution accuracy excludes unapplied approvals.</p>
+                <div class="gt_allocation_table mb-4"><table class="table table-sm"><thead><tr><th>Product</th><th>Snapshot UoM</th><th>Proposed</th><th>Approved</th><th>Successfully Applied</th><th>Execution Accuracy</th></tr></thead><tbody><tr t-foreach="state.data.historical_groups" t-as="group" t-key="group.product + group.uom"><td t-esc="group.product"/><td t-esc="group.uom"/><td t-esc="fmt(group.proposed)"/><td t-esc="fmt(group.approved)"/><td t-esc="fmt(group.applied)"/><td><t t-esc="fmt(group.accuracy)"/><t t-if="group.accuracy !== null">%</t></td></tr><tr t-if="!state.data.historical_groups.length"><td colspan="6">No historical activity in the selected period.</td></tr></tbody></table></div>
+                <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Analysis workspaces"><button t-foreach="tabs" t-as="tab" t-key="tab.key" t-att-class="'btn ' + (state.tab === tab.key ? 'btn-primary' : 'btn-outline-secondary')" t-on-click="() => state.tab = tab.key"><t t-esc="tab.label"/></button></nav>
+                <div class="d-flex gap-2 mb-2"><button t-if="state.tab !== 'pending'" class="btn btn-outline-primary" t-on-click="exportCsv" t-att-disabled="state.exporting">Export CSV</button><button t-if="state.filters.customer_id" class="btn btn-outline-primary" t-on-click="customerPdf">Customer Statement PDF</button></div>
+                <div class="gt_allocation_table"><table class="table table-hover table-sm"><thead><tr><th>Open</th><th t-foreach="columns" t-as="column" t-key="column.key" t-esc="column.label"/></tr></thead><tbody><tr t-foreach="state.data[state.tab]" t-as="row" t-key="row.id" t-att-class="row.severity === 'blocking' &amp;&amp; !row.resolved ? 'table-danger' : ''"><td><button class="btn btn-sm btn-outline-primary" t-on-click="() => this.openRow(row)">Open</button></td><td t-foreach="columns" t-as="column" t-key="column.key" t-esc="cell(row, column.key)"/></tr><tr t-if="!state.data[state.tab].length"><td t-att-colspan="columns.length + 1">No records match this analysis. Configure an enabled policy or adjust the selected scope.</td></tr></tbody></table></div>
+            </t>
+        </div>
+    </t>
+</templates>
