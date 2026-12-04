@@ -5,6 +5,7 @@ from fractions import Fraction
 
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import SQL
 from ..services.calculation import VERSION, calculate, canonical, fingerprint, number
 
 
@@ -185,9 +186,10 @@ class AllocationEngine(models.AbstractModel):
             policy=[policy.id, policy.revision, policy.strategy, str(policy.effective_start), str(policy.effective_end)],
             product_configuration=[product.is_storable, product.tracking, product.active, product.uom_id.id, product.uom_id.factor, digits,
                 sorted(product.route_ids.ids), sorted(product.categ_id.total_route_ids.ids)],
-            operation=[warehouse.delivery_steps, warehouse.out_type_id.id, warehouse.out_type_id.reservation_method,
+            operation=[warehouse.delivery_steps, warehouse.company_id.id, warehouse.out_type_id.id, warehouse.out_type_id.active,
+                warehouse.out_type_id.code, warehouse.out_type_id.reservation_method,
                 warehouse.out_type_id.default_location_src_id.id, warehouse.out_type_id.default_location_dest_id.id],
-            locations=[(loc.id, loc.usage, loc.active, loc.company_id.id, loc.warehouse_id.id) for loc in all_locations],
+            locations=[(loc.id, loc.usage, loc.active, loc.company_id.id, loc.warehouse_id.id, loc.removal_strategy_id.id) for loc in all_locations],
             quotas=[(q.partner_id.id, number(q.percentage)) for q in quotas],
             priorities=[(p.id, p.allocation_priority_id.id, p.allocation_priority_id.sequence, p.allocation_priority_id.active) for p in partners.sorted('id')],
             quants=[(q.id, q.location_id.id, number(q.quantity), number(q.reserved_quantity), q.owner_id.id, q.package_id.id, q.lot_id.id) for q in quants],
@@ -204,14 +206,55 @@ class AllocationEngine(models.AbstractModel):
         return result
 
     def _calculate(self, company, warehouse, product):
+        self._authorize(company)
+        self.env.flush_all()
+        baseline = self._committed_versions(company, warehouse, product)
         result = self._collect(company, warehouse, product)
         # Detect local/ORM changes between collection and persistence. PostgreSQL
         # repeatable-read is a consistent preview, never a physical stock lock.
         self.env.invalidate_all()
         check = self._collect(company, warehouse, product)
-        if check['fingerprint'] != result['fingerprint']:
+        if check['fingerprint'] != result['fingerprint'] or baseline != self._committed_versions(company, warehouse, product):
             raise ValidationError(_('Simulation inputs changed; calculate again.'))
         return check
+
+    def _committed_versions(self, company, warehouse, product):
+        """Fresh-connection optimistic guard, separate from the business fingerprint.
+
+        The caller's repeatable-read snapshot cannot observe concurrent commits.
+        Compare committed row identities/versions before and after the preview;
+        no business values leave this private guard. Own uncommitted fixtures do
+        not need to exist in this connection. No locks, writes, commits or sudo.
+        Conservative false positives are preferable to saving a changed scope.
+        """
+        selections = [
+            ('stock_quant', SQL('company_id = %s AND product_id = %s', company.id, product.id)),
+            ('stock_move', SQL('company_id = %s AND product_id = %s AND picking_type_id = %s', company.id, product.id, warehouse.out_type_id.id)),
+            ('stock_move_line', SQL('company_id = %s AND product_id = %s', company.id, product.id)),
+            ('stock_location', SQL('company_id = %s', company.id)),
+            ('stock_warehouse', SQL('id = %s', warehouse.id)),
+            ('stock_picking_type', SQL('id = %s', warehouse.out_type_id.id)),
+            ('gt_allocation_policy', SQL('company_id = %s AND warehouse_id = %s AND product_id = %s', company.id, warehouse.id, product.id)),
+            ('gt_allocation_quota', SQL('policy_id IN (SELECT id FROM gt_allocation_policy WHERE company_id = %s AND warehouse_id = %s AND product_id = %s)', company.id, warehouse.id, product.id)),
+            ('gt_allocation_priority', SQL('company_id = %s', company.id)),
+            ('res_company', SQL('id = %s', company.id)),
+            ('product_product', SQL('id = %s', product.id)),
+            ('product_template', SQL('id = %s', product.product_tmpl_id.id)),
+            ('product_category', SQL('id = %s', product.categ_id.id)),
+            ('stock_rule', SQL('company_id = %s OR company_id IS NULL', company.id)),
+            ('decimal_precision', SQL('name = %s', 'Product Unit')),
+            ('uom_uom', SQL('id = %s OR id IN (SELECT uom_id FROM stock_move WHERE company_id = %s AND product_id = %s)', product.uom_id.id, company.id, product.id)),
+            ('sale_order', SQL('id IN (SELECT sol.order_id FROM sale_order_line sol JOIN stock_move m ON m.sale_line_id = sol.id WHERE m.company_id = %s AND m.product_id = %s)', company.id, product.id)),
+            ('sale_order_line', SQL('id IN (SELECT sale_line_id FROM stock_move WHERE company_id = %s AND product_id = %s)', company.id, product.id)),
+            ('stock_picking', SQL('id IN (SELECT picking_id FROM stock_move WHERE company_id = %s AND product_id = %s)', company.id, product.id)),
+            ('res_partner', SQL('id IN (SELECT p.commercial_partner_id FROM res_partner p JOIN sale_order so ON so.partner_id = p.id JOIN sale_order_line sol ON sol.order_id = so.id JOIN stock_move m ON m.sale_line_id = sol.id WHERE m.company_id = %s AND m.product_id = %s) OR id IN (SELECT so.partner_id FROM sale_order so JOIN sale_order_line sol ON sol.order_id = so.id JOIN stock_move m ON m.sale_line_id = sol.id WHERE m.company_id = %s AND m.product_id = %s)', company.id, product.id, company.id, product.id)),
+        ]
+        versions = []
+        with self.env.registry.cursor() as cr:
+            for table, domain in selections:
+                cr.execute(SQL('SELECT id, xmin::text FROM %s WHERE %s ORDER BY id', SQL.identifier(table), domain))
+                versions.append((table, cr.fetchall()))
+        return fingerprint(versions)
 
     def _is_current(self, batch):
         batch.check_access('read')

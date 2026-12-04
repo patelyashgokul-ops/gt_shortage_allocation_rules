@@ -178,6 +178,117 @@ class TestEngine(AllocationCase):
                 # Allocation role does not grant native inventory/sales access.
                 with self.assertRaises(AccessError): self.engine.with_user(user)._calculate(self.env.company,self.warehouse,self.product)
 
+    def test_restricted_visibility_and_snapshot_reads(self):
+        self.stock_fixture(self.warehouse,self.product,10)
+        order = self.sale()
+        batch = self.save()
+        operator = self.make_user('full_scope_planner')
+        operator.group_ids |= self.env.ref('stock.group_stock_manager') | self.env.ref('sales_team.group_sale_manager')
+        self.engine.with_user(operator)._calculate(self.env.company,self.warehouse,self.product)
+        batch.with_user(operator).read(['source_snapshot'])
+        targets = [('sale.order',order.id), ('stock.move',self.delivery_moves(order).id),
+                   ('stock.quant',self.env['stock.quant'].search([('product_id','=',self.product.id)]).id)]
+        for model, record_id in targets:
+            restriction = self.env['ir.access'].create({'name':'Scope restriction','model_id':self.env['ir.model']._get_id(model),
+                'operation':'r','domain':repr([('id','!=',record_id)])})
+            with self.assertRaises(AccessError): self.engine.with_user(operator)._calculate(self.env.company,self.warehouse,self.product)
+            with self.assertRaises(AccessError): batch.with_user(operator).read(['source_snapshot'])
+            with self.assertRaises(AccessError): batch.line_ids.with_user(operator).read(['proposed_qty'])
+            restriction.unlink()
+
+    def test_expired_and_ambiguous_policy(self):
+        self.policy.action_retire()
+        old = self.make_policy(self.warehouse,self.product,code='OLD',effective_start='2000-01-01',effective_end='2001-01-01')
+        old.action_enable()
+        with self.assertRaises(ValidationError): self.collect()
+        # SQL corruption fixture proves resolution never silently selects a policy.
+        self.env.cr.execute("UPDATE gt_allocation_policy SET status='enabled' WHERE id=%s", [self.policy.id])
+        self.env.invalidate_all()
+        self.make_policy(self.warehouse,self.product,code='DUPLICATE')
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE gt_allocation_policy SET status='enabled' WHERE code='DUPLICATE' AND product_id=%s", [self.product.id])
+        self.env.invalidate_all()
+        with self.assertRaises(ValidationError): self.collect()
+
+    def test_invalid_reservation_reconciliation(self):
+        self.stock_fixture(self.warehouse,self.product,50)
+        self.sale()
+        quant = self.env['stock.quant'].search([('product_id','=',self.product.id)])
+        # Corrupt only a disposable test fixture; production never writes quants.
+        self.env.cr.execute('UPDATE stock_quant SET reserved_quantity=10 WHERE id=%s',[quant.id])
+        self.env.invalidate_all()
+        with self.assertRaises(ValidationError): self.collect()
+
+    def test_product_types_and_routes(self):
+        self.product.tracking = 'lot'
+        with self.assertRaises(ValidationError): self.collect()
+        self.product.tracking = False
+        self.product.is_storable = False
+        with self.assertRaises(ValidationError): self.collect()
+
+    def test_variants_are_separate(self):
+        self.sale()
+        other = self.make_product('Different variant')
+        self.stock_fixture(self.warehouse,other,1000)
+        self.make_sale(self.warehouse,self.customer,other,500)
+        self.assertEqual((self.collect()['pool'],self.collect()['outstanding']),(0,100))
+
+    def test_incompatible_move_uom(self):
+        move = self.delivery_moves(self.sale())
+        move.uom_id = self.env.ref('uom.product_uom_kgm')
+        result = self.collect()
+        self.assertEqual(len(result['rows']),0)
+        self.assertEqual(result['exclusions'][0]['code'],'incompatible_uom')
+
+    def test_native_fractional_and_converted_uom(self):
+        precision = self.env['decimal.precision'].search([('name','=','Product Unit')])
+        precision.digits = 2
+        dozen = self.env.ref('uom.product_uom_dozen')
+        self.product.uom_ids |= dozen
+        order = self.env['sale.order'].create({'partner_id':self.customer.id,'warehouse_id':self.warehouse.id,
+            'order_line':[(0,0,{'product_id':self.product.id,'product_uom_id':dozen.id,'product_uom_qty':2})]})
+        order.action_confirm()
+        self.stock_fixture(self.warehouse,self.product,10.25)
+        result = self.collect()
+        self.assertEqual(result['outstanding'],24)
+        # Dozen quantities must be representable at the native 0.01 precision.
+        self.assertEqual(result['allocated'],10.20)
+        self.assertAlmostEqual(float(result['precision_residual']),.05)
+
+    def test_fingerprint_policy_quota_precision_scope(self):
+        self.sale()
+        original = self.collect()['fingerprint']
+        self.policy.action_retire()
+        draft = self.env['gt.allocation.policy'].browse(self.policy.action_new_revision()['res_id'])
+        self.make_quota(draft,self.customer,25)
+        draft.action_enable()
+        updated = self.collect()['fingerprint']
+        self.assertNotEqual(original,updated)
+        self.env['decimal.precision'].search([('name','=','Product Unit')]).digits = 2
+        changed = self.collect()['fingerprint']
+        self.assertNotEqual(updated,changed)
+        self.env['stock.location'].create({'name':'New scope bin','company_id':self.env.company.id,'location_id':self.warehouse.lot_stock_id.id})
+        self.assertNotEqual(changed,self.collect()['fingerprint'])
+
+    def test_fingerprint_commercial_identity(self):
+        order = self.sale()
+        original = self.collect()['fingerprint']
+        parent = self.make_customer('New commercial group')
+        order.partner_id.parent_id = parent
+        self.assertNotEqual(original,self.collect()['fingerprint'])
+
+    def test_repeated_calls_and_actor(self):
+        self.sale(); self.stock_fixture(self.warehouse,self.product,10)
+        operator = self.make_user('simulation_actor')
+        operator.group_ids |= self.env.ref('stock.group_stock_manager') | self.env.ref('sales_team.group_sale_manager')
+        wizard = self.env['gt.allocation.generate.wizard'].with_user(operator).create({'company_id':self.env.company.id,
+            'warehouse_id':self.warehouse.id,'product_id':self.product.id})
+        results = [wizard.action_save() for _ in range(2)]
+        batches = self.env['gt.allocation.batch'].browse([r['res_id'] for r in results])
+        self.assertEqual(len(set(batches.mapped('source_fingerprint'))),1)
+        self.assertEqual(batches.requested_by,operator)
+        self.assertEqual(batches.event_ids.actor_id,operator)
+        self.assertTrue(all(b.state=='simulated' for b in batches))
     def test_multicompany(self):
         company = self.make_company('Engine Company B')
         wh = self.env['stock.warehouse'].search([('company_id','=',company.id)],limit=1)

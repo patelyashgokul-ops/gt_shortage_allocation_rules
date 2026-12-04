@@ -56,7 +56,7 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
         row = dict(source)
         for key in ('outstanding', 'reserved', 'step'):
             row[key] = number(row[key])
-        if row['step'] <= 0 or row['outstanding'] < 0 or not 0 <= row['reserved'] <= row['outstanding']:
+        if row['step'] <= 0 or row['step'] % quantum or row['outstanding'] < 0 or not 0 <= row['reserved'] <= row['outstanding']:
             raise ValueError('Invalid demand or reservation')
         row['unmet'] = row['outstanding'] - row['reserved']
         row['capacity'] = floor(row['unmet'], row['step'])
@@ -136,12 +136,14 @@ def calculate(pool, rows, strategy, quantum, quotas=None):
     reserved = sum((r['reserved'] for r in moves), Decimal(0))
     for row in moves:
         row['remaining'] = row['unmet'] - row['allocation']
-        assert 0 <= row['allocation'] <= row['unmet'] and row['remaining'] >= 0
-        assert row['allocation'] % row['step'] == 0
-    assert allocated <= pool and allocated == sum((c['grant'] for c in ordered), Decimal(0))
-    assert all(remaining < r['step'] or r['capacity'] == r['allocation'] for r in moves)
+        if not (0 <= row['allocation'] <= row['unmet'] and row['remaining'] >= 0 and row['allocation'] % row['step'] == 0):
+            raise ValueError('Move allocation violates demand or precision invariants')
+    if allocated > pool or allocated != sum((c['grant'] for c in ordered), Decimal(0)):
+        raise ValueError('Customer grants do not conserve allocation stock')
+    if not all(remaining < r['step'] or r['capacity'] == r['allocation'] for r in moves):
+        raise ValueError('Feasible allocation quanta remain unused')
     return dict(rows=moves, customers=ordered, pool=pool, outstanding=outstanding, reserved=reserved, unmet=demand,
                 shortage=max(demand-pool, Decimal(0)), allocated=allocated, remaining=demand-allocated,
-                unused=pool-allocated, precision_residual=remaining,
+                unused=pool-allocated, precision_residual=min(pool, demand)-allocated,
                 fill_rate=allocated/demand*100 if demand else Decimal(0),
                 coverage=(reserved+allocated)/outstanding*100 if outstanding else Decimal(0))
