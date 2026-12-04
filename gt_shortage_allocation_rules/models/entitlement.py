@@ -284,6 +284,11 @@ class Hold(models.Model):
         self.ensure_one()
         return self._protected_remaining()+sum(self.entitlement_ids.mapped('remaining_qty'))
 
+    def _assert_native_precision(self):
+        current = self.env['decimal.precision'].precision_get('Product Unit')
+        if any(scope.quantity_precision != current for scope in self.sudo().scope_id):
+            raise ValidationError('Restore the original native Product Unit precision before changing managed reservations, demand or delivery quantities.')
+
     def _reserved(self):
         self.ensure_one()
         return sum(self.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')).move_line_ids.mapped('quantity_product_uom'))

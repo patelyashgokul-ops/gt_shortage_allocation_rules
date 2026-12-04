@@ -139,6 +139,8 @@ class Move(models.Model):
         holds = self._gt_holds()
         managed_actor(self.env, holds)
         if holds:
+            if values.keys() & {'quantity', 'product_uom_qty', 'uom_id', 'state', 'picked'}:
+                holds._assert_native_precision()
             if 'state' in values and values['state'] in ('done', 'cancel', 'draft') and not all(
                     permitted({'done', 'cancel'}, hold.id) for hold in holds):
                 raise AccessError('Use native delivery validation or cancellation; managed stock state cannot be imported.')
@@ -248,6 +250,7 @@ class Move(models.Model):
 
     def _do_unreserve(self):
         holds = self._gt_holds()
+        holds._assert_native_precision()
         if any(not permitted({'cancel', 'done', 'demand', 'release'}, h.id) for h in holds):
             raise ValidationError('Use Allocation Manager controlled release for elective managed unreservation.')
         return super()._do_unreserve()
@@ -256,6 +259,7 @@ class Move(models.Model):
         self.check_access('write')
         fence_moves(self)
         holds = self._gt_holds()
+        holds._assert_native_precision()
         with self.env.cr.savepoint(), capability('cancel', holds=holds.ids, scopes=holds.scope_id):
             result = super()._action_cancel()
             for hold in holds:
@@ -341,6 +345,7 @@ class MoveLine(models.Model):
         fence_moves(self.move_id)
         holds = self._gt_holds()
         managed_actor(self.env, holds)
+        holds._assert_native_precision()
         if values.get('move_id'):
             destination = self.env['stock.move'].browse(values['move_id']).sudo().gt_allocation_hold_id
             if destination and not permitted({'done', 'enroll'}, destination.id):
@@ -371,6 +376,7 @@ class MoveLine(models.Model):
     def unlink(self):
         fence_moves(self.move_id)
         holds = self._gt_holds()
+        holds._assert_native_precision()
         if any(not permitted({'done', 'cancel', 'release', 'demand', 'prepare'}, h.id) for h in holds):
             raise ValidationError('Managed reservation removal requires native cancellation/delivery or manager controlled release.')
         with capability('quant', holds=holds.ids, scopes=holds.scope_id):
