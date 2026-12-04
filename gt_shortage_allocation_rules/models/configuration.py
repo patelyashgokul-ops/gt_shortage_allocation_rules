@@ -56,7 +56,8 @@ class Partner(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if any('allocation_priority_id' in v for v in vals_list) and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+        default_priority = self.default_get(['allocation_priority_id']).get('allocation_priority_id')
+        if (default_priority or any('allocation_priority_id' in v for v in vals_list)) and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
             raise AccessError('Allocation manager required for customer priority assignment.')
         return super().create(vals_list)
 
@@ -97,6 +98,14 @@ class Policy(models.Model):
     revision = fields.Integer(default=1, required=True, copy=False, readonly=True)
     status = fields.Selection([('draft', 'Draft'), ('enabled', 'Enabled'), ('retired', 'Retired')], default='draft', required=True, copy=False, readonly=True)
     _revision_unique = models.Constraint('UNIQUE(company_id, code, revision)', 'Policy revision already exists.')
+
+    @api.model
+    def default_get(self, field_names):
+        protected = {'status', 'revision', 'quota_lock_version'}
+        result = super().default_get([name for name in field_names if name not in protected])
+        for name in protected.intersection(field_names):
+            result[name] = self._fields[name].default(self)
+        return result
 
     def _lock_scope(self):
         # Configuration-only serialization; never updates stock tables.

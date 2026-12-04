@@ -342,6 +342,19 @@ class TestStockExecution(AllocationCase):
         self.assertFalse(any(fresh.line_ids.mapped('approved_qty')))
         self.assertEqual(fresh.state, 'simulated')
         self.assertFalse(fresh.applied_by)
+        product = self.make_product('Protected default policy scope')
+        policy = self.env['gt.allocation.policy'].with_user(self.manager).with_context(
+            default_status='enabled', default_revision=99).create(dict(name='Default guard', code='DEFAULT_GUARD',
+                company_id=self.env.company.id, warehouse_id=self.warehouse.id, product_id=product.id))
+        self.assertEqual(policy.status, 'draft')
+        self.assertEqual(policy.revision, 1)
+        priority = self.make_priority(self.env.company, 'DEFAULT_ASSIGNMENT')
+        with self.assertRaises(AccessError):
+            self.env['res.partner'].with_user(self.operator).with_context(
+                default_allocation_priority_id=priority.id).create({'name': 'Unauthorized default priority'})
+        allowed = self.env['res.partner'].with_user(self.manager).with_context(
+            default_allocation_priority_id=priority.id).create({'name': 'Authorized default priority'})
+        self.assertEqual(allowed.allocation_priority_id, priority)
 
     def test_context_defaults_cannot_resolve_execution_blocker(self):
         batch = self.approved().with_context(default_resolved=True, default_resolved_by=self.manager.id,
