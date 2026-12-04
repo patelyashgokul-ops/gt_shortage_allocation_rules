@@ -38,7 +38,18 @@ class Partner(models.Model):
 
     allocation_priority_id = fields.Many2one(
         'gt.allocation.priority', company_dependent=True, check_company=True,
-        groups='gt_shortage_allocation_rules.group_manager', ondelete='restrict')
+        groups='gt_shortage_allocation_rules.group_user,gt_shortage_allocation_rules.group_manager,gt_shortage_allocation_rules.group_auditor', ondelete='restrict')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('allocation_priority_id' in v for v in vals_list) and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+            raise AccessError('Allocation manager required for customer priority assignment.')
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'allocation_priority_id' in vals and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+            raise AccessError('Allocation manager required for customer priority assignment.')
+        return super().write(vals)
 
     @api.constrains('allocation_priority_id', 'parent_id')
     def _validate_allocation_priority(self):

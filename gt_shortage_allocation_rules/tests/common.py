@@ -1,0 +1,60 @@
+# Copyright 2026 Golok Technology
+from odoo.tests.common import TransactionCase, new_test_user
+
+
+class AllocationCase(TransactionCase):
+    """Reusable fixtures. No commits, external databases or production data."""
+
+    @classmethod
+    def make_company(cls, name):
+        return cls.env['res.company'].create({'name': name})
+
+    @classmethod
+    def make_user(cls, login, role='user', **values):
+        return new_test_user(cls.env, login=login, groups=f'gt_shortage_allocation_rules.group_{role}', **values)
+
+    @classmethod
+    def make_warehouse(cls, company, code):
+        return cls.env['stock.warehouse'].create({'name': code, 'code': code, 'company_id': company.id})
+
+    @classmethod
+    def make_product(cls, name='Test inventory'):
+        return cls.env['product.product'].create({'name': name, 'is_storable': True, 'tracking': False})
+
+    @classmethod
+    def make_customer(cls, name='Test customer', **values):
+        return cls.env['res.partner'].create(dict({'name': name}, **values))
+
+    @classmethod
+    def make_policy(cls, warehouse, product, **values):
+        return cls.env['gt.allocation.policy'].create(dict({'name': 'Test', 'code': 'TEST', 'company_id': warehouse.company_id.id, 'warehouse_id': warehouse.id, 'product_id': product.id}, **values))
+
+    @classmethod
+    def make_priority(cls, company, code='TEST'):
+        return cls.env['gt.allocation.priority'].create({'name': code, 'code': code, 'company_id': company.id})
+
+    @classmethod
+    def assign_priority(cls, customer, priority):
+        customer.with_company(priority.company_id).allocation_priority_id = priority
+
+    @classmethod
+    def make_quota(cls, policy, customer, percentage):
+        return cls.env['gt.allocation.quota'].create({'policy_id': policy.id, 'partner_id': customer.id, 'percentage': percentage})
+
+    @classmethod
+    def make_sale(cls, warehouse, customer, product, quantity=10):
+        order = cls.env['sale.order'].with_company(warehouse.company_id).create({'partner_id': customer.id, 'warehouse_id': warehouse.id, 'order_line': [(0, 0, {'product_id': product.id, 'product_uom_qty': quantity})]})
+        order.action_confirm()
+        return order
+
+    @classmethod
+    def delivery_moves(cls, order):
+        return order.order_line.move_ids.filtered(lambda m: m.location_dest_id.usage == 'customer')
+
+    @classmethod
+    def stock_fixture(cls, warehouse, product, quantity):
+        return cls.env['stock.quant']._update_available_quantity(product, warehouse.lot_stock_id, quantity)
+
+    @classmethod
+    def make_batch(cls, policy):
+        return cls.env['gt.allocation.batch'].create({'company_id': policy.company_id.id, 'policy_id': policy.id})

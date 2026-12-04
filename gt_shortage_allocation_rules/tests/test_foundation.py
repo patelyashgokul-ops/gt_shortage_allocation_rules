@@ -1,10 +1,13 @@
 # Copyright 2026 Golok Technology
 from odoo.tests.common import TransactionCase, new_test_user, tagged
 from odoo.exceptions import AccessError, ValidationError
+from psycopg2 import IntegrityError
+from .common import AllocationCase
+from odoo.addons.gt_shortage_allocation_rules.models.planning import Line
 
 
 @tagged('post_install', '-at_install')
-class TestFoundation(TransactionCase):
+class TestFoundation(AllocationCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -93,3 +96,60 @@ class TestFoundation(TransactionCase):
         self.assertEqual(move.quantity, 2)
         move._do_unreserve()
         self.assertEqual(move.quantity, 0)
+
+    def test_duplicate_priority(self):
+        self.make_priority(self.env.company)
+        with self.assertRaises(IntegrityError), self.cr.savepoint(): self.make_priority(self.env.company)
+
+    def test_duplicate_quota(self):
+        policy = self.policy()
+        self.make_quota(policy, self.customer, 10)
+        with self.assertRaises(IntegrityError), self.cr.savepoint(): self.make_quota(policy, self.customer, 20)
+
+    def test_warehouse_company(self):
+        company = self.make_company('Warehouse Owner')
+        with self.assertRaises(ValidationError), self.cr.savepoint(): self.policy(company_id=company.id)
+
+    def test_batch_sequence(self):
+        policy = self.policy()
+        a, b = self.make_batch(policy), self.make_batch(policy)
+        self.assertNotEqual(a.name, b.name)
+        self.assertNotEqual(a.name, 'New')
+
+    def test_child_priority(self):
+        priority = self.make_priority(self.env.company)
+        self.assign_priority(self.customer, priority)
+        child = self.make_customer('Child', parent_id=self.customer.id)
+        self.assertEqual(child._allocation_priority(), priority)
+        with self.assertRaises(ValidationError), self.cr.savepoint(): child.allocation_priority_id = priority
+
+    def test_cross_company_priority(self):
+        company = self.make_company('Priority Owner B')
+        priority = self.make_priority(company)
+        with self.assertRaises(ValidationError), self.cr.savepoint(): self.customer.allocation_priority_id = priority
+
+    def test_company_read_isolation(self):
+        company = self.make_company('Secret Company')
+        priority = self.make_priority(company)
+        with self.assertRaises(AccessError): priority.with_user(self.manager).read(['name'])
+        self.assertFalse(self.env['gt.allocation.priority'].with_user(self.manager).search([('id', '=', priority.id)]))
+
+    def test_event_write_unlink(self):
+        policy = self.policy()
+        batch = self.make_batch(policy)
+        event = self.env['gt.allocation.event']._record_event(batch, 'submission', 'draft', 'submitted')
+        self.assertEqual(event.actor_id, self.env.user)
+        with self.assertRaises(AccessError): event.write({'reason': 'Tampered'})
+        with self.assertRaises(AccessError): event.unlink()
+
+    def test_snapshot_constraints(self):
+        policy = self.policy()
+        batch = self.make_batch(policy)
+        order = self.make_sale(self.warehouse, self.customer, self.product)
+        move = self.delivery_moves(order)[:1]
+        vals = {'batch_id': batch.id, 'stock_move_id': move.id, 'sale_order_id': order.id, 'sale_order_line_id': move.sale_line_id.id, 'picking_id': move.picking_id.id, 'commercial_partner_id': self.customer.id, 'product_id': self.product.id, 'product_uom_id': self.product.uom_id.id, 'outstanding_demand_snapshot': 10, 'eligible_unmet_demand_snapshot': 10}
+        # Test-only parent call exercises constraints without exposing a service bypass.
+        line = super(Line, self.env['gt.allocation.line']).create(vals)
+        with self.assertRaises(IntegrityError), self.cr.savepoint(): super(Line, self.env['gt.allocation.line']).create(vals)
+        with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'proposed_qty': -1})
+        with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'sale_order_id': False})

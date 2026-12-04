@@ -57,7 +57,10 @@ class Batch(models.Model):
             policy.check_access('read')
             if policy.company_id != company:
                 raise ValidationError('Policy and batch companies must match.')
-            vals.update(name=self.env['ir.sequence'].with_company(company).next_by_code('gt.allocation.batch') or 'New', requested_by=self.env.uid, requested_at=fields.Datetime.now())
+            reference = self.env['ir.sequence'].with_company(company).next_by_code('gt.allocation.batch')
+            if not reference:
+                raise ValidationError('An allocation batch sequence must be configured for this company.')
+            vals.update(name=reference, requested_by=self.env.uid, requested_at=fields.Datetime.now())
         return super().create(vals_list)
 
     def write(self, vals):
