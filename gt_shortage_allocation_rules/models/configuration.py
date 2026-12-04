@@ -27,6 +27,11 @@ class Priority(models.Model):
     def unlink(self):
         raise AccessError('Archive priorities to preserve customer and allocation history.')
 
+    def write(self, vals):
+        if 'company_id' in vals and any(r.company_id.id != vals['company_id'] for r in self):
+            raise ValidationError('A priority cannot be moved to another company.')
+        return super().write(vals)
+
 
 class Company(models.Model):
     _inherit = 'res.company'
@@ -89,8 +94,8 @@ class Policy(models.Model):
     quota_ids = fields.One2many('gt.allocation.quota', 'policy_id', copy=True)
     description = fields.Text()
     quota_lock_version = fields.Integer(default=0, copy=False, groups='base.group_system')
-    revision = fields.Integer(default=1, required=True, copy=False)
-    status = fields.Selection([('draft', 'Draft'), ('enabled', 'Enabled'), ('retired', 'Retired')], default='draft', required=True, copy=False)
+    revision = fields.Integer(default=1, required=True, copy=False, readonly=True)
+    status = fields.Selection([('draft', 'Draft'), ('enabled', 'Enabled'), ('retired', 'Retired')], default='draft', required=True, copy=False, readonly=True)
     _revision_unique = models.Constraint('UNIQUE(company_id, code, revision)', 'Policy revision already exists.')
 
     def _lock_scope(self):
@@ -128,6 +133,8 @@ class Policy(models.Model):
     def write(self, vals):
         if 'revision' in vals or 'status' in vals:
             raise AccessError('Use the policy lifecycle actions.')
+        if 'company_id' in vals and any(r.company_id.id != vals['company_id'] for r in self):
+            raise ValidationError('A policy cannot be moved to another company.')
         if any(r.status != 'draft' for r in self):
             raise AccessError('Enabled and retired revisions are immutable.')
         return super().write(vals)

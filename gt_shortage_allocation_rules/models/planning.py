@@ -109,6 +109,8 @@ class Line(models.Model):
             if (move.company_id != batch.company_id or move.product_id != batch.product_id or rec.product_id != batch.product_id or rec.product_uom_id != batch.product_uom_id or rec.picking_id != move.picking_id or rec.sale_order_line_id != move.sale_line_id or not move.sale_line_id or rec.sale_order_id != move.sale_line_id.order_id or rec.commercial_partner_id != rec.sale_order_id.partner_id.commercial_partner_id):
                 raise ValidationError('Inconsistent allocation demand relationships.')
             wh = batch.warehouse_id
+            if move.restrict_partner_id or move.picking_id.owner_id or move.move_line_ids.filtered('owner_id'):
+                raise ValidationError('Third-party-owned demand and reservations are not supported.')
             if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or move.location_id != wh.lot_stock_id or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
                 raise ValidationError('Unsupported demand cannot be included.')
             for name in quantities:

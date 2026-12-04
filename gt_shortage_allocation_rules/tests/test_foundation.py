@@ -150,6 +150,50 @@ class TestFoundation(AllocationCase):
         with self.assertRaises(AccessError): event.write({'reason': 'Tampered'})
         with self.assertRaises(AccessError): event.unlink()
 
+    def test_context_cannot_authorize(self):
+        batch = self.make_batch(self.policy())
+        with self.assertRaises(AccessError): batch.with_context(allocation_internal=True, sudo=True).write({'state': 'applied'})
+        with self.assertRaises(AccessError): self.env['gt.allocation.event'].with_user(self.manager).with_context(allocation_internal=True).create({'actor_id': self.manager.id})
+
+    def test_priority_company_values(self):
+        company = self.make_company('Priority Context B')
+        a, b = self.make_priority(self.env.company), self.make_priority(company)
+        self.assign_priority(self.customer, a)
+        self.assign_priority(self.customer, b)
+        self.assertEqual(self.customer.with_company(self.env.company)._allocation_priority(), a)
+        self.assertEqual(self.customer.with_company(company)._allocation_priority(), b)
+
+    def test_import_cannot_approve(self):
+        batch = self.make_batch(self.policy())
+        result = self.env['gt.allocation.batch'].with_user(self.manager).load(['.id', 'state'], [[str(batch.id), 'approved']])
+        self.assertTrue(result['messages'])
+        self.assertEqual(batch.state, 'draft')
+
+    def test_auditor_mutations(self):
+        policy = self.policy()
+        with self.assertRaises(AccessError): policy.with_user(self.auditor).write({'name': 'Changed'})
+        with self.assertRaises(AccessError): policy.with_user(self.auditor).unlink()
+        with self.assertRaises(AccessError): self.env['gt.allocation.batch'].with_user(self.auditor).create({'policy_id': policy.id})
+
+    def test_manual_configuration_required(self):
+        policy = self.policy()
+        self.warehouse.out_type_id.reservation_method = 'at_confirm'
+        with self.assertRaises(ValidationError), self.cr.savepoint(): policy.with_user(self.manager).action_enable()
+
+    def test_quota_history(self):
+        policy = self.policy()
+        quota = self.make_quota(policy, self.customer, 20)
+        policy.with_user(self.manager).action_enable()
+        with self.assertRaises(AccessError): quota.write({'percentage': 30})
+        with self.assertRaises(AccessError): quota.unlink()
+
+    def test_no_phase_one_reservation(self):
+        self.stock_fixture(self.warehouse, self.product, 5)
+        before = self.env['stock.quant'].search([('product_id', '=', self.product.id)]).mapped('reserved_quantity')
+        self.make_batch(self.policy())
+        after = self.env['stock.quant'].search([('product_id', '=', self.product.id)]).mapped('reserved_quantity')
+        self.assertEqual(before, after)
+
     def test_snapshot_constraints(self):
         policy = self.policy()
         batch = self.make_batch(policy)
@@ -161,3 +205,9 @@ class TestFoundation(AllocationCase):
         with self.assertRaises(IntegrityError), self.cr.savepoint(): super(Line, self.env['gt.allocation.line']).create(vals)
         with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'proposed_qty': -1})
         with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'sale_order_id': False})
+        for value in [float('nan'), float('inf')]:
+            with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'remaining_qty': value})
+        with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'proposed_qty': 11})
+        with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'proposed_qty': 1})
+        move.restrict_partner_id = self.customer
+        with self.assertRaises(ValidationError), self.cr.savepoint(): super(Line, line).write({'proposed_qty': 0})
