@@ -116,12 +116,15 @@ class NativeReservationDiagnostic(models.AbstractModel):
         """Bounded, caller-authorized native records, not custom quantities."""
         engine = self.env['gt.allocation.engine']
         company, product = batch.company_id, batch.product_id
+        locations = batch.location_scope_snapshot or []
         quants = engine._complete('stock.quant', [
-            ('company_id', '=', company.id), ('product_id', '=', product.id)])
+            ('company_id', '=', company.id), ('product_id', '=', product.id), ('location_id', 'in', locations)])
         moves = engine._complete('stock.move', [
-            ('company_id', '=', company.id), ('product_id', '=', product.id)])
+            ('company_id', '=', company.id), ('product_id', '=', product.id), '|',
+            ('location_id', 'in', locations), ('id', 'in', batch.source_move_ids.ids)])
         lines = engine._complete('stock.move.line', [
-            ('company_id', '=', company.id), ('product_id', '=', product.id)])
+            ('company_id', '=', company.id), ('product_id', '=', product.id), '|',
+            ('location_id', 'in', locations), ('move_id', 'in', batch.source_move_ids.ids)])
         moves.sale_line_id.check_access('read')
         return dict(
             quants={q.id: dict(location=q.location_id.id, physical=q.quantity,
