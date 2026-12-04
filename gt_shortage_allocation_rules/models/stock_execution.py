@@ -177,6 +177,8 @@ class NativeReservationDiagnostic(models.AbstractModel):
                 raise ValidationError('Native quant and reservation line increments disagree.')
         actual = {move_id: float(self._reserved(after, move_id) - self._reserved(before, move_id))
                   for move_id in approved}
+        if compare(sum(actual.values()), sum(float(v) for v in approved.values())):
+            raise ValidationError('Total actual native reservation differs from the approved batch total.')
         return dict(actual_by_move=actual, actual_total=sum(actual.values()),
                     approved_total=sum(float(v) for v in approved.values()))
 

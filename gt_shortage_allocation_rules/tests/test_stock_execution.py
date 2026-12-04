@@ -341,6 +341,7 @@ class TestStockExecution(AllocationCase):
         self.assertEqual(len(batch.line_ids), 500)
         logging.getLogger(__name__).info('PHASE4_DIAGNOSTIC_PERFORMANCE %s', json.dumps(dict(
             customers=100, orders=200, planning_moves=500, locations=2, protected_moves=20,
-            reservation_calls=40, diagnostic_seconds=elapsed, diagnostic_queries=count,
+            reservation_calls=len(batch.line_ids.filtered(lambda line: line.approved_qty)),
+            diagnostic_seconds=elapsed, diagnostic_queries=count,
             includes_source_revalidation_locks_reservation_verification_and_rollback=True,
             committing_execution=False, reconciliation_measurement='blocked')))
