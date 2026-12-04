@@ -43,7 +43,8 @@ export class AllocationDashboard extends Component {
         this.notification = useService("notification");
         this.latest = new LatestRequest();
         this.state = proxy({ loading: true, error: "", data: null, options: null,
-            tab: this.props.action.params?.tab || "live", filters: {}, exporting: false, customerQuery: "", searchingCustomers: false });
+            tab: this.props.action.params?.tab || "live", filters: {}, exporting: false, customerQuery: "", searchingCustomers: false,
+            tableFilter: "all", query: "", sort: "product", descending: false, group: "", page: 0 });
         this.tabs = [
             { key: "live", label: _t("Shortage Analysis") },
             { key: "customers", label: _t("Customer Allocation") },
@@ -144,6 +145,66 @@ export class AllocationDashboard extends Component {
     metric(value) { return value === null || value === undefined ? _t("Unavailable") : String(value); }
     date(value) { return value ? formatDateTime(deserializeDateTime(value)) : "—"; }
     open(action) { return this.action.doAction(action); }
+    selectTab(key) {
+        Object.assign(this.state, { tab: key, tableFilter: "all", query: "", page: 0, sort: "product", group: "" });
+    }
+    tableChange(key, event) { this.state[key] = event.target.value; this.state.page = 0; }
+    get tableFilterOptions() {
+        const common = [{ key: "all", label: _t("All Records") }];
+        const options = {
+            live: [["shortage", _t("Shortage Only")], ["blocking", _t("Blocking Exception")]],
+            customers: [["unreserved", _t("Unreserved Demand")], ["partial", _t("Partially Reserved")], ["full", _t("Fully Reserved")]],
+            pending: [["unreserved", _t("Unreserved Demand")], ["partial", _t("Partially Reserved")], ["full", _t("Fully Reserved")],
+                ["overdue", _t("Overdue Scheduled Delivery")], ["priority", _t("Highest Current Priority")], ["awaiting", _t("Awaiting Allocation")],
+                ["blocking", _t("Blocking Exception")], ["normal", _t("Normal-stock Release Review")]],
+            reconciliation: [["drift", _t("Reservation Drift")], ["review", _t("Requires Review")], ["pending", _t("Pending Fulfillment")], ["closed", _t("Closed")]],
+            exceptions: [["unresolved", _t("Unresolved")], ["resolved", _t("Resolved")], ["blocking", _t("Blocking")], ["warning", _t("Warning")], ["info", _t("Information")],
+                ["stock", _t("Stock Availability")], ["policy", _t("Policy Configuration")], ["stale", _t("Stale Source")], ["execution", _t("Execution Failure")],
+                ["drift", _t("Reservation Drift")], ["backorder", _t("Backorder Attribution")], ["security", _t("Security or Access Error")]],
+            history: [["unapplied", _t("Approved but Not Applied")], ["override", _t("Contains Manager Overrides")]],
+        };
+        return [...common, ...options[this.state.tab].map(([key, label]) => ({ key, label }))];
+    }
+    get filteredRows() {
+        const rows = this.state.data?.[this.state.tab] || [];
+        const filter = this.state.tableFilter;
+        const highest = Math.min(...rows.map(r => r.priority_sequence ?? Infinity));
+        const categories = { stock: /STOCK|AVAILAB|QUANT/, policy: /POLICY|CONFIG|QUOTA|UOM|ROUTE|TRACK/,
+            stale: /STALE|FINGERPRINT|SOURCE/, execution: /EXECUTION|RESERVATION_FAILED|APPLY/,
+            drift: /DRIFT|DISCREPANCY/, backorder: /BACKORDER|ATTRIBUT/, security: /SECURITY|ACCESS|PERMISSION/ };
+        const predicates = {
+            shortage: r => r.shortage > 0, blocking: r => r.severity ? r.severity === "blocking" && !r.resolved : !!r.blocking_exceptions || !!r.reason,
+            unreserved: r => r.pending > 0, partial: r => r.reserved > 0 && r.pending > 0, full: r => r.outstanding > 0 && r.pending === 0,
+            overdue: r => r.overdue, priority: r => r.priority_sequence === highest, awaiting: r => !r.hold, normal: r => r.normal_candidate,
+            unresolved: r => !r.resolved, resolved: r => r.resolved, warning: r => r.severity === "warning", info: r => r.severity === "info",
+            unapplied: r => r.unapplied_approval, override: r => r.overridden_lines > 0,
+        };
+        const query = this.state.query.toLocaleLowerCase();
+        const selected = rows.filter(r => (filter === "all" || (this.state.tab === "reconciliation" ? r.status_code === filter :
+            categories[filter] && this.state.tab === "exceptions" ? categories[filter].test(r.code) : predicates[filter]?.(r))) &&
+            (!query || this.columns.some(c => String(r[c.key] ?? "").toLocaleLowerCase().includes(query))));
+        const key = this.state.sort;
+        return selected.sort((a, b) => {
+            // Every numeric quantity is ordered within its product/UoM group.
+            if (typeof a[key] === "number" && typeof b[key] === "number") {
+                const unitOrder = `${a.product}/${a.uom}`.localeCompare(`${b.product}/${b.uom}`);
+                if (unitOrder) return unitOrder;
+            }
+            const order = typeof a[key] === "number" && typeof b[key] === "number" ? a[key]-b[key] : String(a[key] ?? "").localeCompare(String(b[key] ?? ""));
+            return this.state.descending ? -order : order;
+        });
+    }
+    get pageCount() { return Math.max(1, Math.ceil(this.filteredRows.length / 50)); }
+    get tableGroups() {
+        const groups = new Map();
+        const page = Math.min(this.state.page, this.pageCount-1);
+        for (const row of this.filteredRows.slice(page*50, (page+1)*50)) {
+            const label = this.state.group ? row[this.state.group] || _t("Unspecified") : "";
+            if (!groups.has(label)) groups.set(label, []);
+            groups.get(label).push(row);
+        }
+        return [...groups].map(([label, rows]) => ({ label, rows }));
+    }
     openRow(row) {
         const model = { live: "gt.allocation.scope", customers: "res.partner", pending: "stock.move", history: "gt.allocation.batch", reconciliation: "gt.allocation.entitlement", exceptions: "gt.allocation.exception" }[this.state.tab];
         return this.open({ type: "ir.actions.act_window", res_model: model, res_id: row.customer_id || row.id, views: [[false, "form"]],

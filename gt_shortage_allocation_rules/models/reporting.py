@@ -298,7 +298,11 @@ class Reporting(models.AbstractModel):
                             order=move.sale_line_id.order_id.name, picking=move.picking_id.name,
                             scheduled=str(scheduled or ''), overdue=bool(scheduled and scheduled < fields.Datetime.now()),
                             outstanding=float(source['outstanding']), reserved=float(source['reserved']), pending=float(source['unmet']),
-                            hold=bool(move.gt_allocation_hold_id), reason=move.gt_allocation_hold_id.attention or ''))
+                            hold=bool(move.gt_allocation_hold_id), reason=move.gt_allocation_hold_id.attention or '',
+                            priority_sequence=source['priority'],
+                            batches=', '.join(move.gt_allocation_hold_id.entitlement_ids.batch_id.mapped('name')),
+                            allocation_status=_('Managed') if move.gt_allocation_hold_id else _('Awaiting Allocation'),
+                            normal_candidate=float(calculation['pool']) >= float(calculation['unmet']) and not any(h.attention for h in holds)))
             except AccessError:
                 diagnostics.append(dict(scope_id=scope.id, product=product.display_name,
                     reason=_('Unavailable: full native stock, sales and allocation source access is required.')))
@@ -439,7 +443,7 @@ class Reporting(models.AbstractModel):
         priority_groups = defaultdict(set)
         for row in customers:
             priority_groups[row['priority']].add(row['customer_id'])
-        return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
+        payload = dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
             date_from=values['date_from'].isoformat(), date_to=values['date_to'].isoformat(),
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
             historical_counts=dict(approved_batches=approved_count, overridden_batches=override_count,
@@ -468,6 +472,90 @@ class Reporting(models.AbstractModel):
                 product=e.batch_id.product_id.display_name, uom=e.batch_id.product_uom_id.display_name,
                 reference=e.batch_id.name, detected=str(e.detected_at), resolved=e.resolved, advice=e.corrective_action or '') for e in exceptions],
             can_simulate=self.env.user.has_group(PREFIX+'group_user') or self.env.user.has_group(PREFIX+'group_manager'))
+        return service._details(payload, values, batches, exceptions)
+
+    def _details(self, data, values, batches, exceptions):
+        """Presentation metadata only; never run a correction from a read."""
+        now = fields.Datetime.now()
+        for queue in data['queues']:
+            ids = queue['action']['domain'][0][2]
+            model = queue['action']['res_model']
+            records = self.env[model].browse(ids)
+            if model == 'gt.allocation.batch':
+                dates = records.mapped('write_date')
+                owners = records.company_id.allocation_reviewer_id if queue['key'] != 'stale' else records.requested_by
+                warehouses, products = records.warehouse_id, records.product_id
+            elif model == 'gt.allocation.exception':
+                dates, owners = records.mapped('detected_at'), records.company_id.allocation_reviewer_id
+                warehouses, products = records.batch_id.warehouse_id, records.batch_id.product_id
+            else:
+                dates, owners = records.mapped('create_date'), records.company_id.allocation_reviewer_id
+                warehouses, products = records.warehouse_id, records.product_id
+            oldest = min((date for date in dates if date), default=None)
+            queue.setdefault('oldest', '')
+            if not queue['oldest'] and oldest:
+                queue['oldest'] = fields.Datetime.to_string(oldest)
+            queue['age_hours'] = (now-fields.Datetime.to_datetime(queue['oldest'])).total_seconds()/3600 if queue['oldest'] else None
+            queue['responsible'] = ', '.join(owners.mapped('display_name')) or _('Unassigned — configure the company allocation reviewer')
+            queue['scope'] = ', '.join(warehouses.mapped('display_name')[:3]+products.mapped('display_name')[:3])
+        by_scope = {row['id']: row for row in data['live']}
+        for row in data['live']:
+            row['calculated_at'] = data['refreshed_at']
+        for row in data['customers']:
+            scope = by_scope[row['scope_id']]
+            row['exceptions'] = scope['blocking_exceptions']
+        scope_pairs = {(row['warehouse'], row['product']): row for row in data['live']}
+        for row in data['pending']:
+            scope = scope_pairs[(row['warehouse'], row['product'])]
+            row['normal_candidate'] &= not scope['blocking_exceptions']
+        for row, exception in zip(data['exceptions'], exceptions):
+            row.update(age_hours=(now-exception.detected_at).total_seconds()/3600,
+                       responsible=exception.company_id.allocation_reviewer_id.display_name or _('Unassigned'))
+        data['historical_counts']['simulated_batches'] = sum(bool(row['proposed']) for row in data['history'])
+        data['workflow_counts'] = {row['state']: row['count'] for row in data['workflow']}
+        data['historical_actions'] = {key: self._action('gt.allocation.batch', [row['id'] for row in data['history'] if condition(row)])
+            for key, condition in {
+                'approved_batches': lambda r: r['approved_activity'],
+                'overridden_batches': lambda r: r['approved_activity'] and r['overridden_lines'],
+                'override_rate': lambda r: r['approved_activity'],
+                'rejected_batches': lambda r: r['rejected_activity'],
+                'closed_batches': lambda r: r['closed_activity'],
+                'simulated_batches': lambda r: bool(r['proposed']),
+            }.items()}
+        data['released_groups'] = self._release_activity(values)
+        # A scope event is emitted exactly once by retirement, whereas its batch
+        # event can repeat the same release. Do not sum both event streams.
+        return data
+
+    def _release_activity(self, values):
+        import pytz
+        from datetime import datetime, time
+        tz = pytz.timezone(self.env.user.tz or 'UTC')
+        start = tz.localize(datetime.combine(values['date_from'], time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
+        end = tz.localize(datetime.combine(values['date_to']+timedelta(days=1), time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
+        scopes = self._complete('gt.allocation.scope', self._domain(values))
+        if values.get('strategy'):
+            scopes = scopes.filtered(lambda s: s.policy_id.strategy == values['strategy'])
+        events = self._complete('gt.allocation.event', [('scope_id', 'in', scopes.ids), ('batch_id', '=', False),
+            ('event_type', '=', 'reservation_release'), ('event_timestamp', '>=', start), ('event_timestamp', '<', end)])
+        groups = {}
+        for event in events:
+            scope = event.scope_id
+            scope.product_id.check_access('read')
+            old, new = event.old_values or {}, event.new_values or {}
+            quantity = new.get('actual_native_release')
+            if quantity is None and 'authorization' in old and 'authorization' in new:
+                quantity = max(0, old['authorization']-new['authorization'])
+            if quantity is None:
+                continue
+            key = (scope.product_id.id, scope.product_id.uom_id.id)
+            group = groups.setdefault(key, dict(product=scope.product_id.display_name, uom=scope.product_id.uom_id.display_name,
+                released=0, event_ids=[]))
+            group['released'] += quantity
+            group['event_ids'].append(event.id)
+        for group in groups.values():
+            group['action'] = self._action('gt.allocation.event', group.pop('event_ids'))
+        return list(groups.values())
 
     def _action(self, model, ids):
         return dict(type='ir.actions.act_window', name=_('Allocation Analysis'), res_model=model,
@@ -495,7 +583,7 @@ class Reporting(models.AbstractModel):
             if values['customer_id']:
                 lines = lines.filtered(lambda line: line.commercial_partner_id == values['customer_id'])
             if values['priority_id']:
-                lines = lines.filtered(lambda line: line.customer_priority_snapshot == values['priority_id'].name)
+                lines = lines.filtered(lambda line: self._historical_priority(line, values))
             rows = [dict(company=line.company_id.display_name, warehouse=line.batch_id.warehouse_id.display_name,
                 reference=line.batch_id.name, customer=line.commercial_partner_id.display_name, product=line.product_id.display_name,
                 uom=line.product_uom_id.display_name, order=line.sale_order_id.name, priority=line.customer_priority_snapshot,
