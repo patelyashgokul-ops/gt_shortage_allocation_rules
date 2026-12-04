@@ -17,7 +17,7 @@ class Batch(models.Model):
     policy_id = fields.Many2one('gt.allocation.policy', required=True, check_company=True, ondelete='restrict')
     warehouse_id = fields.Many2one(related='policy_id.warehouse_id', store=True)
     product_id = fields.Many2one(related='policy_id.product_id', store=True)
-    product_uom_id = fields.Many2one(related='product_id.uom_id', store=True)
+    product_uom_id = fields.Many2one('uom.uom', readonly=True, ondelete='restrict')
     policy_revision_snapshot = fields.Integer(readonly=True)
     strategy_snapshot = fields.Char(readonly=True)
     allocation_timestamp = fields.Datetime(readonly=True)
@@ -41,6 +41,11 @@ class Batch(models.Model):
     rejection_reason = fields.Text(readonly=True)
     cancellation_reason = fields.Text(readonly=True)
     source_fingerprint = fields.Char(readonly=True)
+    algorithm_version = fields.Char(readonly=True)
+    source_snapshot = fields.Json(readonly=True)
+    diagnostics_snapshot = fields.Json(readonly=True)
+    metrics_snapshot = fields.Json(readonly=True)
+    location_scope_snapshot = fields.Json(readonly=True)
     line_ids = fields.One2many('gt.allocation.line', 'batch_id', readonly=True)
     event_ids = fields.One2many('gt.allocation.event', 'batch_id', readonly=True)
     state = fields.Selection(STATES, default='draft', required=True, readonly=True)
@@ -61,7 +66,7 @@ class Batch(models.Model):
             reference = self.env['ir.sequence'].with_company(company).next_by_code('gt.allocation.batch')
             if not reference:
                 raise ValidationError('An allocation batch sequence must be configured for this company.')
-            vals.update(name=reference, requested_by=self.env.uid, requested_at=fields.Datetime.now())
+            vals.update(name=reference, requested_by=self.env.uid, requested_at=fields.Datetime.now(), product_uom_id=policy.product_id.uom_id.id)
         return super().create(vals_list)
 
     def write(self, vals):
@@ -69,6 +74,38 @@ class Batch(models.Model):
 
     def unlink(self):
         raise AccessError('Allocation evidence cannot be deleted.')
+
+    @api.model
+    def _save_simulation(self, company, warehouse, product):
+        from ..services.calculation import VERSION, canonical
+        engine = self.env['gt.allocation.engine']
+        engine._authorize(company)
+        self.check_access('create')
+        with self.env.cr.savepoint():
+            result = engine._calculate(company, warehouse, product)
+            if result['shortage'] <= 0 or not result['rows']:
+                raise ValidationError('Only a nonempty shortage simulation can be saved. No-shortage results remain previews.')
+            batch = self.create({'company_id': company.id, 'policy_id': result['policy'].id})
+            batch.check_access('write')
+            metrics = {k: result[k] for k in ('pool', 'outstanding', 'reserved', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'precision_residual', 'fill_rate', 'coverage', 'excluded_physical')}
+            metrics.update(customer_count=len(result['customers']), order_count=len({r['order'] for r in result['rows']}),
+                           excluded_count=len(result['exclusions']), configuration_exceptions=0)
+            super(Batch, batch).write(dict(state='simulated', policy_revision_snapshot=result['policy'].revision,
+                strategy_snapshot=result['policy'].strategy, allocation_timestamp=fields.Datetime.now(),
+                physical_stock_snapshot=float(result['physical']), protected_reserved_quantity_snapshot=float(result['protected']),
+                eligible_available_quantity_snapshot=float(result['pool']), outstanding_demand_snapshot=float(result['outstanding']),
+                eligible_unmet_demand_snapshot=float(result['unmet']), shortage_quantity=float(result['shortage']),
+                proposed_allocation_quantity=float(result['allocated']), remaining_demand_quantity=float(result['remaining']),
+                source_fingerprint=result['fingerprint'], algorithm_version=VERSION, source_snapshot=result['source'],
+                diagnostics_snapshot=result['exclusions'], metrics_snapshot=canonical(metrics), location_scope_snapshot=result['locations']))
+            vals = [self.env['gt.allocation.line']._snapshot_values(row, result, batch.id) for row in result['rows']]
+            # Narrow elevation for immutable, server-generated lines only. All related
+            # records were checked by the completeness gate; clients supply no values.
+            super(Line, self.env['gt.allocation.line'].sudo()).create(vals)
+            self.env['gt.allocation.event']._record_event(batch, 'simulation', 'draft', 'simulated', reason='Read-only shortage simulation saved.')
+            if abs(sum(batch.line_ids.mapped('proposed_qty')) - float(result['allocated'])) > 1e-8:
+                raise ValidationError('Simulation lines do not reconcile with the batch.')
+            return batch
 
 
 class Line(models.Model):
@@ -96,6 +133,9 @@ class Line(models.Model):
     actual_reserved_qty = fields.Float()
     remaining_qty = fields.Float()
     allocation_reason = fields.Text()
+    reason_codes = fields.Json(readonly=True)
+    initial_quota_qty = fields.Float(readonly=True)
+    redistributed_qty = fields.Float(readonly=True)
     exception_reason = fields.Text()
     override_reason = fields.Text()
     state = fields.Selection(STATES, default='draft', required=True)
@@ -112,7 +152,7 @@ class Line(models.Model):
             wh = batch.warehouse_id
             if move.restrict_partner_id or move.picking_id.owner_id or move.move_line_ids.filtered('owner_id'):
                 raise ValidationError('Third-party-owned demand and reservations are not supported.')
-            if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or move.location_id != wh.lot_stock_id or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
+            if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or not move.location_id.parent_path.startswith(wh.lot_stock_id.parent_path) or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
                 raise ValidationError('Unsupported demand cannot be included.')
             for name in quantities:
                 value = rec[name]
@@ -133,6 +173,32 @@ class Line(models.Model):
 
     def unlink(self):
         raise AccessError('Demand snapshots cannot be deleted.')
+
+    @api.model
+    def _snapshot_values(self, row, result, batch_id=False):
+        from odoo import _
+        strategy = result['policy'].strategy
+        codes = [strategy + '_allocation']
+        if row['reserved']:
+            codes.append('demand_already_reserved')
+        if row['remaining']:
+            codes.append('insufficient_available_stock')
+        if row['capacity'] < row['unmet']:
+            codes.append('uom_restriction')
+        if row['redistributed']:
+            codes.append('unused_quota_redistribution')
+        message = _('%(strategy)s proposed %(quantity)s additional units; protected %(reserved)s; remaining %(remaining)s.',
+                    strategy=strategy, quantity=str(row['allocation']), reserved=str(row['reserved']), remaining=str(row['remaining']))
+        if strategy == 'quota':
+            message += _(' Initial quota: %(initial)s; priority redistribution: %(extra)s.', initial=str(row['initial']), extra=str(row['redistributed']))
+        return dict(batch_id=batch_id, stock_move_id=row['move'], sale_order_id=row['order'], sale_order_line_id=row['sale_line'],
+            picking_id=row['picking'], commercial_partner_id=row['partner'], product_id=result['policy'].product_id.id,
+            product_uom_id=result['policy'].product_id.uom_id.id, customer_priority_snapshot=row['priority_name'],
+            quota_percentage_snapshot=result['quotas'].get(row['partner'], 0), scheduled_date_snapshot=row['scheduled'] or False,
+            outstanding_demand_snapshot=float(row['outstanding']), existing_reservation_snapshot=float(row['reserved']),
+            eligible_unmet_demand_snapshot=float(row['unmet']), proposed_qty=float(row['allocation']), remaining_qty=float(row['remaining']),
+            allocation_reason=message, reason_codes=codes, initial_quota_qty=float(row['initial']) if strategy == 'quota' else 0,
+            redistributed_qty=float(row['redistributed']), state='simulated')
 
 
 class Event(models.Model):

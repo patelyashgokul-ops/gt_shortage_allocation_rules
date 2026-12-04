@@ -1,0 +1,206 @@
+# Copyright 2026 Golok Technology
+from decimal import Decimal
+from math import lcm
+from fractions import Fraction
+
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+from ..services.calculation import VERSION, calculate, canonical, fingerprint, number
+
+
+class AllocationEngine(models.AbstractModel):
+    _name = 'gt.allocation.engine'
+    _description = 'Read Only Shortage Calculation Service'
+
+    def _authorize(self, company):
+        user = self.env.user
+        if not (user.has_group('gt_shortage_allocation_rules.group_user') or user.has_group('gt_shortage_allocation_rules.group_manager')):
+            raise AccessError(_('Allocation calculation requires an Allocation User or Manager.'))
+        if company not in self.env.companies or company not in user.company_ids:
+            raise AccessError(_('Select an authorized company.'))
+
+    def _complete(self, model, domain):
+        """Elevation retrieves bounded identities only; caller ACL/rules must cover all.
+
+        Never calculate or disclose hidden records. Deliberately generic error.
+        """
+        records = self.env[model].sudo().with_context(active_test=False).search(domain, order='id', limit=20001)
+        if len(records) > 20000:
+            raise ValidationError(_('Allocation scope exceeds 20,000 records; narrow the scope.'))
+        result = self.env[model].browse(records.ids)
+        result.check_access('read')
+        return result
+
+    def _policy(self, company, warehouse, product):
+        # Policy dates use the company partner timezone, independent of operator timezone.
+        today = fields.Date.context_today(self.with_context(tz=company.partner_id.tz or 'UTC'))
+        policies = self._complete('gt.allocation.policy', [('company_id', '=', company.id), ('warehouse_id', '=', warehouse.id),
+            ('product_id', '=', product.id), ('active', '=', True), ('status', '=', 'enabled'),
+            ('effective_start', '<=', today), '|', ('effective_end', '=', False), ('effective_end', '>=', today)])
+        if len(policies) != 1:
+            raise ValidationError(_('Exactly one enabled, effective allocation policy is required for this company, warehouse and product.'))
+        return policies
+
+    def _scope(self, company, warehouse):
+        warehouse.check_access('read')
+        op, root = warehouse.out_type_id, warehouse.lot_stock_id
+        op.check_access('read')
+        if (warehouse.company_id != company or warehouse.delivery_steps != 'ship_only' or not op.active or
+                op.company_id != company or op.warehouse_id != warehouse or op.code != 'outgoing' or
+                op.reservation_method != 'manual' or op.default_location_src_id != root or op.default_location_dest_id.usage != 'customer'):
+            raise ValidationError(_('Use an owned one-step outgoing customer operation with manual reservation and the warehouse stock source.'))
+        locations = self._complete('stock.location', [('id', 'child_of', root.id)])
+        eligible = locations.filtered(lambda loc: loc.active and loc.usage == 'internal' and not loc.scrap_location and
+                                     loc.company_id == company and loc.warehouse_id == warehouse)
+        if root not in eligible:
+            raise ValidationError(_('Warehouse stock source is not an eligible internal location.'))
+        return eligible, locations
+
+    def _routes(self, routes, warehouse):
+        # Explicitly selected routes must consist solely of the native stock->customer pull.
+        rules = routes.rule_ids.filtered(lambda r: not r.company_id or r.company_id == warehouse.company_id)
+        if routes and (not rules or any(r.action != 'pull' or r.procure_method != 'make_to_stock' or
+                r.picking_type_id != warehouse.out_type_id or r.location_src_id != warehouse.lot_stock_id or
+                r.location_dest_id.usage != 'customer' for r in rules)):
+            raise ValidationError(_('Remove unsupported product/customer routes; only one-step make-to-stock delivery is supported.'))
+
+    def _collect(self, company, warehouse, product):
+        self._authorize(company)
+        service = self.with_company(company)
+        if self.env.company != company:
+            return service._collect(company, warehouse, product)
+        product.check_access('read')
+        if not product.active or not product.is_storable or product.tracking or (product.company_id and product.company_id != company):
+            raise ValidationError(_('Select an active, untracked inventory product available to this company.'))
+        policy = self._policy(company, warehouse, product)
+        locations, all_locations = self._scope(company, warehouse)
+        self._routes(product.route_ids | product.categ_id.total_route_ids, warehouse)
+        digits = self.env['decimal.precision'].precision_get('Product Unit')
+        quantum = Decimal(10) ** -digits
+        quotas = self._complete('gt.allocation.quota', [('policy_id', '=', policy.id), ('active', '=', True)])
+        priorities = self._complete('gt.allocation.priority', [('company_id', '=', company.id)])
+        default_priority = max(priorities.mapped('sequence') or [0]) + 1
+        quants = self._complete('stock.quant', [('company_id', '=', company.id), ('product_id', '=', product.id), ('location_id', 'in', all_locations.ids)])
+        eligible_quants = quants.filtered(lambda q: q.location_id in locations and not q.owner_id and not q.package_id and not q.lot_id)
+        physical = sum((number(q.quantity) for q in eligible_quants), Decimal(0))
+        protected = sum((number(q.reserved_quantity) for q in eligible_quants), Decimal(0))
+        if any(number(q.reserved_quantity) < 0 for q in quants) or protected > max(physical, Decimal(0)):
+            raise ValidationError(_('Inconsistent quant reservations: reconcile inventory reservations before calculating.'))
+        # Native untracked semantics: sum all signed quantities, subtract reservations,
+        # then clamp the aggregate. Do not call the native helper: it sudo-gathers
+        # consignment and package quants outside this approved eligibility scope.
+        pool = max(physical - protected, Decimal(0))
+        reservation_lines = self._complete('stock.move.line', [('company_id', '=', company.id), ('product_id', '=', product.id),
+            ('location_id', 'in', locations.ids), ('state', 'not in', ['done', 'cancel'])])
+        by_location = {}
+        for q in eligible_quants:
+            by_location[q.location_id.id] = by_location.get(q.location_id.id, Decimal(0)) + number(q.reserved_quantity)
+        line_reserved = {}
+        for ml in reservation_lines:
+            if not ml.owner_id and not ml.package_id and not ml.lot_id:
+                line_reserved[ml.location_id.id] = line_reserved.get(ml.location_id.id, Decimal(0)) + number(ml.quantity_product_uom)
+        if any(abs(by_location.get(loc, Decimal(0)) - line_reserved.get(loc, Decimal(0))) > quantum/2 for loc in set(by_location) | set(line_reserved)):
+            raise ValidationError(_('Quant and move-line reservations disagree; reconcile reservations before calculating.'))
+        moves = self._complete('stock.move', [('company_id', '=', company.id), ('product_id', '=', product.id),
+            ('picking_type_id', '=', warehouse.out_type_id.id), ('state', 'not in', ['done', 'cancel'])])
+        moves.picking_id.check_access('read')
+        moves.sale_line_id.check_access('read')
+        moves.sale_line_id.order_id.check_access('read')
+        moves.move_line_ids.check_access('read')
+        partners = moves.sale_line_id.order_id.partner_id.commercial_partner_id
+        partners.check_access('read')
+        rows, excluded, move_inputs = [], [], []
+
+        def root(uom):
+            while uom.relative_uom_id:
+                uom = uom.relative_uom_id
+            return uom.id
+
+        for move in moves:
+            sale, lines = move.sale_line_id, move.move_line_ids
+            order = sale.order_id
+            reason = None
+            if not sale or order.state != 'sale' or order.warehouse_id != warehouse or sale.product_id != product:
+                reason = 'unsupported_sale_demand'
+            elif (move.state not in ('confirmed', 'partially_available', 'assigned') or move.location_id not in locations or
+                  move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or
+                  move.move_orig_ids or move.move_dest_ids or move.origin_returned_move_id or move.is_scrap):
+                reason = 'unsupported_delivery_configuration'
+            elif move.picked or any(lines.mapped('picked')):
+                reason = 'picked_demand'
+            elif move.restrict_partner_id or move.picking_id.owner_id or any(lines.mapped('owner_id')) or any(lines.mapped('package_id')) or any(lines.mapped('result_package_id')) or any(lines.mapped('lot_id')):
+                reason = 'unsupported_ownership_or_package'
+            elif root(move.uom_id) != root(product.uom_id):
+                reason = 'incompatible_uom'
+            else:
+                try:
+                    self._routes(move.route_ids | sale.route_ids, warehouse)
+                except ValidationError:
+                    reason = 'unsupported_route'
+            outstanding = number(move.uom_id._compute_quantity(move.product_uom_qty, product.uom_id, round=False))
+            reserved = sum((number(ml.quantity_product_uom) for ml in lines), Decimal(0))
+            if (outstanding < 0 or reserved < 0 or reserved > outstanding or
+                    any(ml.location_id not in locations or ml.location_dest_id != move.location_dest_id or ml.product_id != product for ml in lines)):
+                reason = 'invalid_reservation_data'
+            raw = dict(id=move.id, state=move.state, demand=outstanding, reserved=reserved,
+                source=move.location_id.id, destination=move.location_dest_id.id, procurement=move.procure_method,
+                orig=sorted(move.move_orig_ids.ids), dest=sorted(move.move_dest_ids.ids), picked=move.picked,
+                sale=sale.id, order=order.id, order_state=order.state, warehouse=order.warehouse_id.id,
+                partner=order.partner_id.commercial_partner_id.id, date=str(move.picking_id.scheduled_date or ''),
+                order_date=str(order.date_order or ''), uom=move.uom_id.id, factor=move.uom_id.factor,
+                routes=sorted((move.route_ids | sale.route_ids).ids), reason=reason)
+            move_inputs.append(raw)
+            if reason:
+                excluded.append(dict(move=move.id, code=reason, message=_('Demand excluded: %s', reason)))
+                continue
+            if outstanding == 0:
+                continue
+            partner = order.partner_id.commercial_partner_id
+            priority = partner.allocation_priority_id
+            if priority and priority.company_id != company:
+                raise ValidationError(_('Customer priority belongs to another company.'))
+            # Common lattice of base precision and converted move precision.
+            ratio = Fraction(str(move.uom_id.factor)) / Fraction(str(product.uom_id.factor))
+            step = quantum * Decimal(lcm(ratio.numerator, ratio.denominator)) / Decimal(ratio.denominator)
+            if step < quantum or step % quantum:
+                step = quantum * ratio.numerator
+            rows.append(dict(move=move.id, partner=partner.id, order=order.id, sale_line=sale.id, picking=move.picking_id.id,
+                scheduled=str(move.picking_id.scheduled_date or ''), order_date=str(order.date_order or ''),
+                priority=priority.sequence if priority and priority.active else default_priority,
+                priority_name=priority.name if priority and priority.active else _('Default (lowest)'),
+                outstanding=outstanding, reserved=reserved, step=step))
+        payload = dict(company=company.id, warehouse=warehouse.id, product=product.id, algorithm=VERSION,
+            policy=[policy.id, policy.revision, policy.strategy, str(policy.effective_start), str(policy.effective_end)],
+            product_configuration=[product.is_storable, product.tracking, product.active, product.uom_id.id, product.uom_id.factor, digits,
+                sorted(product.route_ids.ids), sorted(product.categ_id.total_route_ids.ids)],
+            operation=[warehouse.delivery_steps, warehouse.out_type_id.id, warehouse.out_type_id.reservation_method,
+                warehouse.out_type_id.default_location_src_id.id, warehouse.out_type_id.default_location_dest_id.id],
+            locations=[(loc.id, loc.usage, loc.active, loc.company_id.id, loc.warehouse_id.id, loc.scrap_location) for loc in all_locations],
+            quotas=[(q.partner_id.id, number(q.percentage)) for q in quotas],
+            priorities=[(p.id, p.allocation_priority_id.id, p.allocation_priority_id.sequence, p.allocation_priority_id.active) for p in partners.sorted('id')],
+            quants=[(q.id, q.location_id.id, number(q.quantity), number(q.reserved_quantity), q.owner_id.id, q.package_id.id, q.lot_id.id) for q in quants],
+            reservation_lines=[(ml.id, ml.move_id.id, ml.location_id.id, number(ml.quantity_product_uom), ml.picked, ml.owner_id.id, ml.package_id.id, ml.lot_id.id) for ml in reservation_lines],
+            moves=move_inputs, rows=rows)
+        try:
+            result = calculate(pool, rows, policy.strategy, quantum, {q.partner_id.id: q.percentage for q in quotas})
+        except (ValueError, AssertionError) as exc:
+            raise ValidationError(_('Allocation validation failed: %s', str(exc))) from exc
+        result.update(policy=policy, physical=physical, protected=protected,
+            excluded_physical=sum((number(q.quantity) for q in quants - eligible_quants), Decimal(0)),
+            exclusions=excluded, source=canonical(payload), fingerprint=fingerprint(payload), locations=locations.ids,
+            quotas={q.partner_id.id: q.percentage for q in quotas})
+        return result
+
+    def _calculate(self, company, warehouse, product):
+        result = self._collect(company, warehouse, product)
+        # Detect local/ORM changes between collection and persistence. PostgreSQL
+        # repeatable-read is a consistent preview, never a physical stock lock.
+        self.env.invalidate_all()
+        check = self._collect(company, warehouse, product)
+        if check['fingerprint'] != result['fingerprint']:
+            raise ValidationError(_('Simulation inputs changed; calculate again.'))
+        return check
+
+    def _is_current(self, batch):
+        batch.check_access('read')
+        return self._collect(batch.company_id, batch.warehouse_id, batch.product_id)['fingerprint'] == batch.source_fingerprint
