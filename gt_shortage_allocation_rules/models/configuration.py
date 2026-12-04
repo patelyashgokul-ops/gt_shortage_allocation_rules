@@ -1,6 +1,6 @@
 # Copyright 2026 Golok Technology
 import math
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 
@@ -22,14 +22,14 @@ class Priority(models.Model):
     def _validate_values(self):
         for rec in self:
             if rec.sequence < 0 or not rec.code.strip() or rec.code != rec.code.strip().upper() or not rec.name.strip():
-                raise ValidationError('Use a nonnegative sequence, a name and an uppercase code without surrounding spaces.')
+                raise ValidationError(_('Use a nonnegative sequence, a name and an uppercase code without surrounding spaces.'))
 
     def unlink(self):
-        raise AccessError('Archive priorities to preserve customer and allocation history.')
+        raise AccessError(_('Archive priorities to preserve customer and allocation history.'))
 
     def write(self, vals):
         if 'company_id' in vals and any(r.company_id.id != vals['company_id'] for r in self):
-            raise ValidationError('A priority cannot be moved to another company.')
+            raise ValidationError(_('A priority cannot be moved to another company.'))
         return super().write(vals)
 
 
@@ -58,19 +58,19 @@ class Partner(models.Model):
     def create(self, vals_list):
         default_priority = self.default_get(['allocation_priority_id']).get('allocation_priority_id')
         if (default_priority or any('allocation_priority_id' in v for v in vals_list)) and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-            raise AccessError('Allocation manager required for customer priority assignment.')
+            raise AccessError(_('Allocation manager required for customer priority assignment.'))
         return super().create(vals_list)
 
     def write(self, vals):
         if 'allocation_priority_id' in vals and not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-            raise AccessError('Allocation manager required for customer priority assignment.')
+            raise AccessError(_('Allocation manager required for customer priority assignment.'))
         return super().write(vals)
 
     @api.constrains('allocation_priority_id', 'parent_id')
     def _validate_allocation_priority(self):
         for rec in self:
             if rec.allocation_priority_id and (rec != rec.commercial_partner_id or rec.allocation_priority_id.company_id != self.env.company):
-                raise ValidationError('Assign priorities on the commercial customer in the active company.')
+                raise ValidationError(_('Assign priorities on the commercial customer in the active company.'))
 
     def _allocation_priority(self):
         self.ensure_one()
@@ -117,59 +117,59 @@ class Policy(models.Model):
         self._lock_scope()
         for rec in self:
             if rec.revision < 1 or (rec.effective_end and rec.effective_end < rec.effective_start):
-                raise ValidationError('Invalid revision or effective date range.')
+                raise ValidationError(_('Invalid revision or effective date range.'))
             if rec.warehouse_id.company_id != rec.company_id:
-                raise ValidationError('Warehouse must belong to the policy company.')
+                raise ValidationError(_('Warehouse must belong to the policy company.'))
             if not rec.product_id.is_storable or rec.product_id.tracking:
-                raise ValidationError('Only untracked inventory products are supported.')
+                raise ValidationError(_('Only untracked inventory products are supported.'))
             if rec.status == 'enabled':
                 wh = rec.warehouse_id
                 operation = wh.out_type_id
                 if not operation.active or operation.code != 'outgoing' or operation.company_id != rec.company_id or operation.warehouse_id != wh or operation.default_location_dest_id.usage != 'customer':
-                    raise ValidationError('The managed warehouse must have an active outgoing customer delivery operation owned by the same company.')
+                    raise ValidationError(_('The managed warehouse must have an active outgoing customer delivery operation owned by the same company.'))
                 if wh.delivery_steps != 'ship_only' or wh.out_type_id.reservation_method != 'manual' or wh.out_type_id.default_location_src_id != wh.lot_stock_id:
-                    raise ValidationError('Configure one-step outgoing deliveries with manual reservation and the warehouse stock source before enabling.')
+                    raise ValidationError(_('Configure one-step outgoing deliveries with manual reservation and the warehouse stock source before enabling.'))
                 if rec.active:
                     domain = [('id', '!=', rec.id), ('active', '=', True), ('status', '=', 'enabled'), ('company_id', '=', rec.company_id.id), ('warehouse_id', '=', wh.id), ('product_id', '=', rec.product_id.id), '|', ('effective_end', '=', False), ('effective_end', '>=', rec.effective_start)]
                     if rec.effective_end:
                         domain.append(('effective_start', '<=', rec.effective_end))
                     if self.with_context(active_test=False).search_count(domain):
-                        raise ValidationError('Enabled policy dates overlap in this scope.')
+                        raise ValidationError(_('Enabled policy dates overlap in this scope.'))
 
     @api.model_create_multi
     def create(self, vals_list):
         if any(v.get('status', 'draft') != 'draft' or v.get('revision', 1) != 1 for v in vals_list):
-            raise AccessError('Create a draft revision first.')
+            raise AccessError(_('Create a draft revision first.'))
         return super().create(vals_list)
 
     def write(self, vals):
         if 'revision' in vals or 'status' in vals:
-            raise AccessError('Use the policy lifecycle actions.')
+            raise AccessError(_('Use the policy lifecycle actions.'))
         if 'company_id' in vals and any(r.company_id.id != vals['company_id'] for r in self):
-            raise ValidationError('A policy cannot be moved to another company.')
+            raise ValidationError(_('A policy cannot be moved to another company.'))
         if any(r.status != 'draft' for r in self):
-            raise AccessError('Enabled and retired revisions are immutable.')
+            raise AccessError(_('Enabled and retired revisions are immutable.'))
         return super().write(vals)
 
     def action_enable(self):
         if not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-            raise AccessError('Allocation manager required.')
+            raise AccessError(_('Allocation manager required.'))
         if any(r.status != 'draft' for r in self):
-            raise ValidationError('Only draft policies can be enabled.')
+            raise ValidationError(_('Only draft policies can be enabled.'))
         super(Policy, self).write({'status': 'enabled'})
 
     def action_retire(self):
         if not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-            raise AccessError('Allocation manager required.')
+            raise AccessError(_('Allocation manager required.'))
         if any(r.status != 'enabled' for r in self):
-            raise ValidationError('Only enabled policies can be retired.')
+            raise ValidationError(_('Only enabled policies can be retired.'))
         super(Policy, self).write({'status': 'retired'})
 
     def action_new_revision(self):
         self.ensure_one()
         self.check_access('write')
         if self.status != 'retired':
-            raise ValidationError('Retire the old policy before creating its successor.')
+            raise ValidationError(_('Retire the old policy before creating its successor.'))
         self._lock_scope()
         latest = self.with_context(active_test=False).search([('company_id', '=', self.company_id.id), ('code', '=', self.code)], order='revision desc', limit=1)
         draft = self.copy({'code': self.code + '-DRAFT', 'revision': 1})
@@ -178,7 +178,7 @@ class Policy(models.Model):
 
     def unlink(self):
         if any(r.status != 'draft' for r in self):
-            raise AccessError('Historical policies cannot be deleted.')
+            raise AccessError(_('Historical policies cannot be deleted.'))
         return super().unlink()
 
 
@@ -201,7 +201,7 @@ class Quota(models.Model):
         for policy in self.policy_id.sorted('id'):
             self.env.cr.execute('UPDATE gt_allocation_policy SET quota_lock_version = COALESCE(quota_lock_version, 0) + 1 WHERE id = %s', [policy.id])
             if policy.status != 'draft':
-                raise AccessError('Quota history is immutable; create a new policy revision.')
+                raise AccessError(_('Quota history is immutable; create a new policy revision.'))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -223,7 +223,7 @@ class Quota(models.Model):
         if 'percentage' in vals:
             value = vals['percentage']
             if not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 100 or abs(value * 100 - round(value * 100)) > 1e-7:
-                raise ValidationError('Percentage must be finite, greater than zero, at most 100 and have two decimal places.')
+                raise ValidationError(_('Percentage must be finite, greater than zero, at most 100 and have two decimal places.'))
 
     def unlink(self):
         self._lock_policies()
@@ -234,10 +234,10 @@ class Quota(models.Model):
         self._lock_policies()
         for rec in self:
             if not math.isfinite(rec.percentage) or not 0 < rec.percentage <= 100 or abs(rec.percentage * 100 - round(rec.percentage * 100)) > 1e-7:
-                raise ValidationError('Quota must be greater than zero and at most 100, with two decimal places.')
+                raise ValidationError(_('Quota must be greater than zero and at most 100, with two decimal places.'))
             if rec.partner_id != rec.partner_id.commercial_partner_id:
-                raise ValidationError('Select the commercial customer.')
+                raise ValidationError(_('Select the commercial customer.'))
         for policy in self.policy_id:
             quotas = self.with_context(active_test=False).search([('policy_id', '=', policy.id), ('active', '=', True)])
             if sum(round(q.percentage * 100) for q in quotas) > 10000:
-                raise ValidationError('Total active quotas cannot exceed 100%.')
+                raise ValidationError(_('Total active quotas cannot exceed 100%.'))

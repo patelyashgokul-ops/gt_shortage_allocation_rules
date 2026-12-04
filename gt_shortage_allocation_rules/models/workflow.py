@@ -2,7 +2,7 @@
 from decimal import Decimal
 import logging
 from psycopg2.errors import SerializationFailure, DeadlockDetected
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from ..services.calculation import fingerprint
 from .planning import trusted_defaults
@@ -14,9 +14,9 @@ REVIEW_ACTIVITY = PREFIX + 'activity_review'
 def reason_text(value):
     value = (value or '').strip()
     if len(value) < 10 or len(set(value.lower())) < 4:
-        raise ValidationError('Enter a meaningful reason of at least ten characters.')
+        raise ValidationError(_('Enter a meaningful reason of at least ten characters.'))
     if len(value) > 4000:
-        raise ValidationError('Keep the reason within 4,000 characters.')
+        raise ValidationError(_('Keep the reason within 4,000 characters.'))
     return value
 
 
@@ -30,7 +30,7 @@ class Company(models.Model):
         for company in self:
             user = company.allocation_reviewer_id
             if user and (not user.active or user.share or company not in user.company_ids or not user.has_group(PREFIX + 'group_manager')):
-                raise ValidationError('Choose an active internal Allocation Manager with access to this company.')
+                raise ValidationError(_('Choose an active internal Allocation Manager with access to this company.'))
 
 
 class Workflow(models.Model):
@@ -110,14 +110,14 @@ class Workflow(models.Model):
         self.check_access('write')
         user = self.env.user
         if not user.active or user.share:
-            raise AccessError('An active internal allocation user is required.')
+            raise AccessError(_('An active internal allocation user is required.'))
         is_manager = user.has_group(PREFIX + 'group_manager')
         if not is_manager and (manager or not user.has_group(PREFIX + 'group_user')):
             raise AccessError('An authorized Allocation Manager is required.' if manager else 'Allocation User or Manager required.')
         if self.company_id not in self.env.companies or self.company_id not in user.company_ids:
-            raise AccessError('The allocation company is not authorized.')
+            raise AccessError(_('The allocation company is not authorized.'))
         if own and not is_manager and self.requested_by != user:
-            raise AccessError('Only the requester or an Allocation Manager may perform this action.')
+            raise AccessError(_('Only the requester or an Allocation Manager may perform this action.'))
 
     def _lock_workflow(self):
         # Shared with policy lifecycle: a custom company version UPDATE gives
@@ -130,7 +130,7 @@ class Workflow(models.Model):
 
     def _require_state(self, *states):
         if self.state not in states:
-            raise ValidationError('This action requires state: %s. Current state: %s.' % (', '.join(states), self.state))
+            raise ValidationError(_('This action requires state: %s. Current state: %s.') % (', '.join(states), self.state))
 
     def _notification(self, message, warning=False):
         return dict(type='ir.actions.client', tag='display_notification', params=dict(title='Shortage Allocation', message=message, type='warning' if warning else 'success', sticky=warning, next={'type': 'ir.actions.client', 'tag': 'soft_reload'}))
@@ -149,7 +149,7 @@ class Workflow(models.Model):
         self.ensure_one()
         self.check_access('write')
         if any(kwargs.get(key) for key in ('outgoing_email_to', 'outgoing_email_cc', 'email_to', 'email_cc')):
-            raise AccessError('Allocation chatter is limited to authorized internal recipients.')
+            raise AccessError(_('Allocation chatter is limited to authorized internal recipients.'))
         partner_ids = self._allowed_partners(partner_ids)
         if 'partner_cc_ids' in kwargs:
             kwargs['partner_cc_ids'] = self._allowed_partners(kwargs['partner_cc_ids'])
@@ -163,9 +163,9 @@ class Workflow(models.Model):
         self.ensure_one()
         self.check_access('write')
         if kwargs.get('model', self._name) != self._name or kwargs.get('res_id', self.id) != self.id:
-            raise AccessError('An allocation notification must reference its authorized batch.')
+            raise AccessError(_('An allocation notification must reference its authorized batch.'))
         if any(kwargs.get(key) for key in ('outgoing_email_to', 'outgoing_email_cc', 'email_to', 'email_cc')):
-            raise AccessError('Allocation notifications require authorized internal recipients.')
+            raise AccessError(_('Allocation notifications require authorized internal recipients.'))
         kwargs.update(model=self._name, res_id=self.id)
         if 'partner_cc_ids' in kwargs:
             kwargs['partner_cc_ids'] = self._allowed_partners(kwargs['partner_cc_ids'])
@@ -175,7 +175,7 @@ class Workflow(models.Model):
         for batch in self:
             batch.check_access('write')
             if set(partner_ids or []) - set(batch._allowed_partners(partner_ids)):
-                raise AccessError('Only authorized internal users may follow an allocation batch.')
+                raise AccessError(_('Only authorized internal users may follow an allocation batch.'))
         return super().message_subscribe(partner_ids=partner_ids, subtype_ids=subtype_ids)
 
     def _notify_get_recipients(self, message, **kwargs):
@@ -196,7 +196,7 @@ class Workflow(models.Model):
     def _transition(self, state, kind, reason=None, **values):
         matrix = {'simulated': {'submitted', 'stale', 'cancelled'}, 'submitted': {'approved', 'rejected', 'stale', 'cancelled'}, 'approved': {'stale', 'cancelled'}, 'draft': {'cancelled'}}
         if state not in matrix.get(self.state, set()):
-            raise ValidationError('The requested workflow transition is forbidden.')
+            raise ValidationError(_('The requested workflow transition is forbidden.'))
         previous = self.state
         self._workflow_write(dict(values, state=state))
         evidence = {'state': state, 'review_revision': self.review_revision}
@@ -206,7 +206,7 @@ class Workflow(models.Model):
         self._event(kind, previous, reason, {'state': previous}, evidence)
         if state != 'submitted':
             self._close_review()
-        self._notice('Allocation %s. %s' % (state, reason or 'Approval does not reserve stock.'))
+        self._notice(_('Allocation %s. %s') % (state, reason or 'Approval does not reserve stock.'))
 
     def _exception(self, code, description, severity='blocking', expected=None, actual=None, move=None):
         model = self.env['gt.allocation.exception']
@@ -229,8 +229,8 @@ class Workflow(models.Model):
                 result = self.env['gt.allocation.engine']._calculate(self.company_id, self.warehouse_id, self.product_id)
         except AccessError:
             self._workflow_write({'freshness': 'error'})
-            self._exception('ACCESS_RESTRICTED', 'Required source access is incomplete. Restore access and check again.')
-            return {'status': 'insufficient_access', 'message': 'Full source read access is required.'}
+            self._exception('ACCESS_RESTRICTED', _('Required source access is incomplete. Restore access and check again.'))
+            return {'status': 'insufficient_access', 'message': _('Full source read access is required.')}
         except ValidationError as exc:
             message = str(exc)
             unsupported = any(word in message.lower() for word in ('unsupported', 'untracked', 'full-packaging'))
@@ -242,8 +242,8 @@ class Workflow(models.Model):
         except Exception:
             logging.getLogger(__name__).exception('Allocation source revalidation failed for batch %s', self.id)
             self._workflow_write({'freshness': 'error'})
-            self._exception('TECHNICAL_ERROR', 'Source revalidation failed temporarily. Ask the administrator to inspect the server log and retry.')
-            return {'status': 'technical_error', 'message': 'Revalidation failed. No approval is permitted until a complete successful check.'}
+            self._exception('TECHNICAL_ERROR', _('Source revalidation failed temporarily. Ask the administrator to inspect the server log and retry.'))
+            return {'status': 'technical_error', 'message': _('Revalidation failed. No approval is permitted until a complete successful check.')}
         if result['fingerprint'] != self.source_fingerprint:
             changed = [k for k in result['source'] if result['source'][k] != (self.source_snapshot or {}).get(k)]
             message = 'Material source inputs changed (%s). Create a new simulation.' % ', '.join(changed)
@@ -254,7 +254,7 @@ class Workflow(models.Model):
             self._mark_stale(message, code)
             return {'status': 'material_change', 'code': code, 'changed_inputs': changed, 'message': message}
         if fingerprint(self.source_snapshot) != self.source_fingerprint:
-            raise ValidationError('Original source snapshot integrity failed.')
+            raise ValidationError(_('Original source snapshot integrity failed.'))
         # Recoverable access/technical exceptions may resolve after successful
         # collection; material exceptions remain attached to a stale record.
         for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in ('ACCESS_RESTRICTED', 'TECHNICAL_ERROR')):
@@ -263,36 +263,36 @@ class Workflow(models.Model):
             for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code == 'OVERLAPPING_APPROVED_BATCH'):
                 exception._resolve('The conflicting outstanding approval no longer exists.')
         self._workflow_write({'freshness': 'valid', 'last_revalidation_success': fields.Datetime.now()})
-        return {'status': 'valid', 'result': result, 'message': 'Valid at this check only. Physical stock remains unlocked.'}
+        return {'status': 'valid', 'result': result, 'message': _('Valid at this check only. Physical stock remains unlocked.')}
 
     def _validate_quantities(self, result, changes=None, execution_retry=False):
         rows = {r['move']: r for r in result['rows']}
         changes = changes or {}
         if set(changes) - set(self.line_ids.ids) or len(rows) != len(self.line_ids):
-            raise ValidationError('The proposal contains unauthorized or inconsistent demand.')
+            raise ValidationError(_('The proposal contains unauthorized or inconsistent demand.'))
         total = Decimal(0)
         proposed = Decimal(0)
         for line in self.line_ids:
             row = rows.get(line.stock_move_id.id)
             if not row or line.company_id != self.company_id or line.commercial_partner_id.id != row['partner']:
-                raise ValidationError('Unsupported or inconsistent allocation demand.')
+                raise ValidationError(_('Unsupported or inconsistent allocation demand.'))
             qty = Decimal(str(changes.get(line.id, line.reviewed_qty)))
             if not qty.is_finite() or qty < 0 or qty > row['unmet'] or qty % row['step']:
-                raise ValidationError('Reviewed quantity must be finite, nonnegative, representable in both UoMs and within eligible unmet demand.')
+                raise ValidationError(_('Reviewed quantity must be finite, nonnegative, representable in both UoMs and within eligible unmet demand.'))
             if abs(Decimal(str(line.proposed_qty)) - row['allocation']) > Decimal('0.00000001'):
-                raise ValidationError('Original proposal integrity failed.')
+                raise ValidationError(_('Original proposal integrity failed.'))
             if abs(line.reviewed_qty - line.proposed_qty) > 1e-8 and not line.override_reason:
-                raise ValidationError('Every overridden line requires immutable override evidence.')
+                raise ValidationError(_('Every overridden line requires immutable override evidence.'))
             total += qty
             proposed += Decimal(str(line.proposed_qty))
         if total > result['pool']:
-            raise ValidationError('Total reviewed allocation exceeds the eligible unreserved stock pool.')
+            raise ValidationError(_('Total reviewed allocation exceeds the eligible unreserved stock pool.'))
         if abs(proposed - Decimal(str(self.proposed_allocation_quantity))) > Decimal('0.00000001'):
-            raise ValidationError('Original proposal total integrity failed.')
+            raise ValidationError(_('Original proposal total integrity failed.'))
         retryable = {'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED', 'NATIVE_RESERVATION_FAILED',
                      'PROTECTED_RESERVATION_CHANGED', 'ENTITLEMENT_INCONSISTENCY', 'UNAUTHORIZED_RESERVATION'} if execution_retry else set()
         if self.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking' and e.code not in retryable):
-            raise ValidationError('Resolve the underlying blocking condition before continuing; changed sources require a replacement simulation.')
+            raise ValidationError(_('Resolve the underlying blocking condition before continuing; changed sources require a replacement simulation.'))
         return total
 
     def action_check_freshness(self):
@@ -300,7 +300,7 @@ class Workflow(models.Model):
         self._lock_workflow()
         self._require_state('simulated', 'submitted', 'approved', 'stale')
         if self.state == 'stale':
-            return self._notification('This historical proposal is stale. Create a new simulation.', True)
+            return self._notification(_('This historical proposal is stale. Create a new simulation.'), True)
         check = self._revalidate()
         return self._notification(check['message'], check['status'] != 'valid')
 
@@ -308,14 +308,14 @@ class Workflow(models.Model):
         self._authorize_workflow(own=True)
         self._lock_workflow()
         if self.state == 'submitted':
-            return self._notification('Already submitted for review.')
+            return self._notification(_('Already submitted for review.'))
         self._require_state('simulated')
         check = self._revalidate()
         if check['status'] != 'valid':
             return self._notification(check['message'], True)
         total = self._validate_quantities(check['result'])
         if total <= 0 or self.shortage_quantity <= 0 or not self.line_ids:
-            raise ValidationError('Submit a positive, nonempty shortage proposal.')
+            raise ValidationError(_('Submit a positive, nonempty shortage proposal.'))
         self._transition('submitted', 'submission', submitted_by=self.env.uid, submitted_at=fields.Datetime.now())
         # Company setting is read under narrow elevation, never source data.
         reviewer = self.company_id.sudo().allocation_reviewer_id
@@ -325,7 +325,7 @@ class Workflow(models.Model):
             if not self.activity_ids.filtered(lambda a: a.activity_type_id == activity_type and a.user_id == reviewer):
                 self.with_context(mail_activity_automation_skip=False).activity_schedule(REVIEW_ACTIVITY, user_id=reviewer.id, summary='Review shortage allocation')
         else:
-            self._exception('REVIEWER_NOT_CONFIGURED', 'Configure an eligible company review manager. Managers can use the Awaiting Approval queue.', 'warning')
+            self._exception('REVIEWER_NOT_CONFIGURED', _('Configure an eligible company review manager. Managers can use the Awaiting Approval queue.'), 'warning')
         return self._notification('Submitted for manager review.' if eligible else 'Submitted. Configure an eligible company review manager or use the Awaiting Approval queue.', not eligible)
 
     def _open_wizard(self, model):
@@ -360,14 +360,14 @@ class Workflow(models.Model):
     def _check_cancel(self):
         self._require_state('draft', 'simulated', 'submitted', 'approved')
         if not self.env.user.has_group(PREFIX + 'group_manager') and self.state not in ('draft', 'simulated'):
-            raise AccessError('Only an Allocation Manager may cancel a submitted or approved batch.')
+            raise AccessError(_('Only an Allocation Manager may cancel a submitted or approved batch.'))
 
     def _apply_override(self, revision, changes, reason):
         self._authorize_workflow(manager=True)
         self._lock_workflow()
         self._require_state('submitted')
         if revision != self.review_revision:
-            raise ValidationError('Another manager changed this review. Close and reopen the wizard.')
+            raise ValidationError(_('Another manager changed this review. Close and reopen the wizard.'))
         reason = reason_text(reason)
         check = self._revalidate()
         if check['status'] != 'valid':
@@ -384,8 +384,8 @@ class Workflow(models.Model):
             if new:
                 self._workflow_write({'review_revision': self.review_revision + 1, 'override_reason': reason})
                 self._event('manual_override', self.state, reason, old, new)
-                self._notice('Manager allocation override recorded. The original proposal is preserved.')
-        return self._notification('Reviewed quantities updated.')
+                self._notice(_('Manager allocation override recorded. The original proposal is preserved.'))
+        return self._notification(_('Reviewed quantities updated.'))
 
     def _approval_digest(self):
         # Authorize the complete batch/source access domain once. The remaining
@@ -408,25 +408,25 @@ class Workflow(models.Model):
         self._lock_workflow()
         self._require_state('submitted')
         if revision != self.review_revision:
-            raise ValidationError('The review changed. Reopen the approval confirmation.')
+            raise ValidationError(_('The review changed. Reopen the approval confirmation.'))
         check = self._revalidate()
         if check['status'] != 'valid':
             return self._notification(check['message'], True)
         result = check['result']
         total = self._validate_quantities(result)
         if total <= 0:
-            raise ValidationError('A completely zero allocation cannot be approved.')
+            raise ValidationError(_('A completely zero allocation cannot be approved.'))
         if total < Decimal(str(self.proposed_allocation_quantity)) and (not acknowledge_unused or not self.override_reason):
-            raise ValidationError('Explain the unused allocation capacity and explicitly acknowledge it before approval.')
+            raise ValidationError(_('Explain the unused allocation capacity and explicitly acknowledge it before approval.'))
         # Company version lock serializes all overlapping approvals and policy
         # revisions, including scopes whose warehouse IDs differ. RR waiters
         # fail/retry before querying approval state in a new transaction.
         if self._overlapping_approvals():
-            self._exception('OVERLAPPING_APPROVED_BATCH', 'An active approved batch overlaps this stock pool or demand. Cancel or replace that approval first.')
-            return self._notification('An active approval already covers this stock pool or demand.', True)
+            self._exception('OVERLAPPING_APPROVED_BATCH', _('An active approved batch overlaps this stock pool or demand. Cancel or replace that approval first.'))
+            return self._notification(_('An active approval already covers this stock pool or demand.'), True)
         if result['committed_guard'] != self.env['gt.allocation.engine']._committed_versions(self.company_id, self.warehouse_id, self.product_id):
-            self._mark_stale('Source inputs changed during approval. Create a replacement simulation.')
-            return self._notification('Source inputs changed during approval.', True)
+            self._mark_stale(_('Source inputs changed during approval. Create a replacement simulation.'))
+            return self._notification(_('Source inputs changed during approval.'), True)
         with self.env.cr.savepoint():
             # Keep every constraint; group identical values to avoid repeating
             # batch-wide constraints/access checks once per demand line.
@@ -438,7 +438,7 @@ class Workflow(models.Model):
             self._workflow_write({'approval_fingerprint': self._approval_digest()})
             self._transition('approved', 'approval', 'Reviewed allocation authorized; no physical stock reserved.', approved_by=self.env.uid,
                 approved_at=fields.Datetime.now(), approval_review_revision=self.review_revision, approved_allocation_quantity=float(total))
-        return self._notification('Approved as a business authorization. Stock remains unreserved.')
+        return self._notification(_('Approved as a business authorization. Stock remains unreserved.'))
 
     def _overlapping_approvals(self):
         candidates = self.sudo().search([('company_id', '=', self.company_id.id), ('product_id', '=', self.product_id.id), ('state', '=', 'approved'), ('id', '!=', self.id)])
@@ -450,7 +450,7 @@ class Workflow(models.Model):
         self._authorize_workflow(manager=True)
         self._require_state('approved')
         if self.approval_fingerprint != self._approval_digest() or self.approval_review_revision != self.review_revision or any(l.approved_qty != l.reviewed_qty for l in self.line_ids):
-            raise ValidationError('APPROVAL_INTEGRITY_FAILED: Approval evidence integrity failed.')
+            raise ValidationError(_('APPROVAL_INTEGRITY_FAILED: Approval evidence integrity failed.'))
         return True
 
     def action_new_simulation(self):
@@ -460,12 +460,12 @@ class Workflow(models.Model):
         engine = self.env['gt.allocation.engine']
         result = engine._calculate(self.company_id, self.warehouse_id, self.product_id)
         if result['shortage'] <= 0 or not result['rows']:
-            return self._notification('Current sources have no actionable shortage. No replacement was created.')
+            return self._notification(_('Current sources have no actionable shortage. No replacement was created.'))
         batch = self._save_simulation(self.company_id, self.warehouse_id, self.product_id)
         batch._workflow_write({'previous_batch_id': self.id})
-        self._event('replacement', self.state, 'New simulation generated from current native sources.', new={'replacement_batch_id': batch.id})
-        batch._event('replacement', 'draft', 'Replacement simulation; prior approvals and overrides are not carried forward.', new={'previous_batch_id': self.id})
-        self._notice('Replacement simulation generated; a new approval is required.')
+        self._event('replacement', self.state, _('New simulation generated from current native sources.'), new={'replacement_batch_id': batch.id})
+        batch._event('replacement', 'draft', _('Replacement simulation; prior approvals and overrides are not carried forward.'), new={'previous_batch_id': self.id})
+        self._notice(_('Replacement simulation generated; a new approval is required.'))
         return dict(type='ir.actions.act_window', res_model=self._name, res_id=batch.id, view_mode='form')
 
 
@@ -496,13 +496,13 @@ class ExceptionRecord(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        raise AccessError('Exceptions are generated only by trusted validation.')
+        raise AccessError(_('Exceptions are generated only by trusted validation.'))
 
     def write(self, vals):
-        raise AccessError('Resolve the underlying source condition; blocking exceptions cannot be dismissed.')
+        raise AccessError(_('Resolve the underlying source condition; blocking exceptions cannot be dismissed.'))
 
     def unlink(self):
-        raise AccessError('Exception history cannot be deleted.')
+        raise AccessError(_('Exception history cannot be deleted.'))
 
     def _detect(self, batch, code, description, severity, expected=None, actual=None, move=None):
         return super(ExceptionRecord, self.sudo()).create(dict(batch_id=batch.id, code=code, description=description,
@@ -562,13 +562,13 @@ class CustomerSummary(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        raise AccessError('Customer summaries are read-only views of protected allocation lines.')
+        raise AccessError(_('Customer summaries are read-only views of protected allocation lines.'))
 
     def write(self, vals):
-        raise AccessError('Customer summaries are read-only.')
+        raise AccessError(_('Customer summaries are read-only.'))
 
     def unlink(self):
-        raise AccessError('Customer summaries are read-only.')
+        raise AccessError(_('Customer summaries are read-only.'))
 
 
 class ReviewActivity(models.Model):
@@ -582,4 +582,4 @@ class ReviewActivity(models.Model):
                 continue
             batch = self.env['gt.allocation.batch'].browse(activity.res_id)
             if not activity.user_id.has_group(PREFIX + 'group_manager') or not batch._eligible_recipient(activity.user_id):
-                raise ValidationError('Allocation review activities require an active, authorized company Allocation Manager with full batch access.')
+                raise ValidationError(_('Allocation review activities require an active, authorized company Allocation Manager with full batch access.'))

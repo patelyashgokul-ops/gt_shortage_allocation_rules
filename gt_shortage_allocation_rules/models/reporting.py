@@ -122,6 +122,8 @@ class Reporting(models.AbstractModel):
                 raise ValidationError(_('Enter reporting dates in YYYY-MM-DD format.')) from None
         if not values['date_from'] or not values['date_to'] or not 0 <= (values['date_to']-values['date_from']).days <= 366:
             raise ValidationError(_('Select a historical period of at most 366 days, with the start before the end.'))
+        if values['date_from'].year < 1900 or values['date_to'].year > 9998:
+            raise ValidationError(_('Reporting dates must fall between 1900 and 9998.'))
         return values
 
     def _complete(self, model, domain, limit=LIMIT):
@@ -504,12 +506,18 @@ class Reporting(models.AbstractModel):
         for row in data['customers']:
             scope = by_scope[row['scope_id']]
             row['exceptions'] = scope['blocking_exceptions']
+        for group in data['priority_groups']:
+            members = [row for row in data['customers'] if row['priority'] == group['priority']]
+            group['pending_cases'] = sum(row['pending'] > 0 for row in members)
+            group['coverage'] = ratio(sum(row['reserved'] for row in members), sum(row['outstanding'] for row in members)) if len({row['product_id'] for row in members}) == 1 else None
         scope_pairs = {(row['warehouse'], row['product']): row for row in data['live']}
         for row in data['pending']:
             scope = scope_pairs[(row['warehouse'], row['product'])]
             row['normal_candidate'] &= not scope['blocking_exceptions']
         for row, exception in zip(data['exceptions'], exceptions):
             row.update(age_hours=(now-exception.detected_at).total_seconds()/3600,
+                       expected=exception.expected_quantity, actual=exception.actual_quantity,
+                       native_move=exception.stock_move_id.display_name or '',
                        responsible=exception.company_id.allocation_reviewer_id.display_name or _('Unassigned'))
         data['historical_counts']['simulated_batches'] = sum(bool(row['proposed']) for row in data['history'])
         data['workflow_counts'] = {row['state']: row['count'] for row in data['workflow']}
@@ -572,7 +580,7 @@ class Reporting(models.AbstractModel):
             'reconciliation': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('execution', _('Execution')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('applied', _('Historical Applied')), ('reserved', _('Current Managed Reservation')), ('delivered', _('Attributed Delivered')), ('released', _('Released Authorization')), ('cancelled', _('Cancelled Authorization')), ('remaining', _('Remaining Authorization')), ('status', _('Status'))],
             'lines': [('company', _('Company')), ('warehouse', _('Warehouse')), ('reference', _('Allocation')), ('customer', _('Customer')), ('product', _('Product')), ('uom', _('Snapshot UoM')), ('order', _('Sales Order')), ('priority', _('Historical Priority')), ('quota', _('Historical Quota %')), ('proposed', _('Original Proposed Snapshot')), ('approved', _('Approved Snapshot')), ('applied', _('Verified Historical Applied Snapshot'))],
         }
-        if dataset not in columns:
+        if not isinstance(dataset, str) or dataset not in columns:
             raise ValidationError(_('Unsupported export dataset.'))
         data = self.dashboard(filters)
         if data['diagnostics'] and dataset in ('live', 'customers'):

@@ -159,7 +159,7 @@ export class AllocationDashboard extends Component {
                 ["overdue", _t("Overdue Scheduled Delivery")], ["priority", _t("Highest Current Priority")], ["awaiting", _t("Awaiting Allocation")],
                 ["blocking", _t("Blocking Exception")], ["normal", _t("Normal-stock Release Review")]],
             reconciliation: [["drift", _t("Reservation Drift")], ["review", _t("Requires Review")], ["pending", _t("Pending Fulfillment")], ["closed", _t("Closed")]],
-            exceptions: [["unresolved", _t("Unresolved")], ["resolved", _t("Resolved")], ["blocking", _t("Blocking")], ["warning", _t("Warning")], ["info", _t("Information")],
+            exceptions: [["unresolved", _t("Unresolved")], ["resolved", _t("Resolved")], ["blocking", _t("Blocking")], ["warning", _t("Warning")], ["information", _t("Information")],
                 ["stock", _t("Stock Availability")], ["policy", _t("Policy Configuration")], ["stale", _t("Stale Source")], ["execution", _t("Execution Failure")],
                 ["drift", _t("Reservation Drift")], ["backorder", _t("Backorder Attribution")], ["security", _t("Security or Access Error")]],
             history: [["unapplied", _t("Approved but Not Applied")], ["override", _t("Contains Manager Overrides")]],
@@ -177,7 +177,7 @@ export class AllocationDashboard extends Component {
             shortage: r => r.shortage > 0, blocking: r => r.severity ? r.severity === "blocking" && !r.resolved : !!r.blocking_exceptions || !!r.reason,
             unreserved: r => r.pending > 0, partial: r => r.reserved > 0 && r.pending > 0, full: r => r.outstanding > 0 && r.pending === 0,
             overdue: r => r.overdue, priority: r => r.priority_sequence === highest, awaiting: r => !r.hold, normal: r => r.normal_candidate,
-            unresolved: r => !r.resolved, resolved: r => r.resolved, warning: r => r.severity === "warning", info: r => r.severity === "info",
+            unresolved: r => !r.resolved, resolved: r => r.resolved, warning: r => r.severity === "warning", information: r => r.severity === "information",
             unapplied: r => r.unapplied_approval, override: r => r.overridden_lines > 0,
         };
         const query = this.state.query.toLocaleLowerCase();
@@ -259,7 +259,7 @@ export class AllocationDashboard extends Component {
         { label: _t("Successfully Applied"), data: this.state.data.historical_groups.map(r => r.applied), backgroundColor: "#238345" },
     ]; }
     get priorityLabels() { return this.state.data.priority_groups.slice(0, 12).map(r => r.priority); }
-    get priorityDatasets() { return [{ label: _t("Commercial Customers"), data: this.state.data.priority_groups.slice(0, 12).map(r => r.customers), backgroundColor: "#2864d7" }]; }
+    get priorityDatasets() { return [{ label: _t("Commercial Customers"), data: this.state.data.priority_groups.slice(0, 12).map(r => r.customers), backgroundColor: "#2864d7" }, { label: _t("Pending Shortage Cases"), data: this.state.data.priority_groups.slice(0, 12).map(r => r.pending_cases), backgroundColor: "#df861f" }]; }
     get trendLabels() { return this.state.data.trend.map(r => r.date); }
     get trendDatasets() { return [
         { label: _t("Submitted"), data: this.state.data.trend.map(r => r.submitted || 0), backgroundColor: "#8b96aa" },
@@ -290,7 +290,7 @@ export class AllocationDashboard extends Component {
             ["proposal_coverage", _t("Proposal Coverage %")], ["approval_coverage", _t("Approval Coverage %")]);
         if (this.state.tab === "reconciliation") fields.reconciliation.push(["execution", _t("Execution Reference")], ["order", _t("Sales Order")],
             ["picking", _t("Original Delivery")], ["original_move", _t("Original Move")], ["current_moves", _t("Current Moves / Backorders")], ["approved", _t("Approved Snapshot")], ["cancelled", _t("Cancelled Authorization")]);
-        if (this.state.tab === "exceptions") fields.exceptions.push(["reference", _t("Allocation")], ["age_hours", _t("Age in Hours")], ["responsible", _t("Responsible Reviewer")]);
+        if (this.state.tab === "exceptions") fields.exceptions.push(["reference", _t("Allocation")], ["age_hours", _t("Age in Hours")], ["responsible", _t("Responsible Reviewer")], ["expected", _t("Expected Quantity")], ["actual", _t("Actual Quantity")], ["native_move", _t("Native Stock Move")]);
         return [...common, ...fields[this.state.tab]].map(([key, label]) => ({ key, label }));
     }
     cell(row, key) {

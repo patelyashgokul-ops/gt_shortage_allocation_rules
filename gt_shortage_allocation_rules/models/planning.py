@@ -1,6 +1,6 @@
 # Copyright 2026 Golok Technology
 import math
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError
 
@@ -89,29 +89,29 @@ class Batch(models.Model):
         self.check_access('create')
         for vals in vals_list:
             if set(vals) - {'policy_id', 'company_id'}:
-                raise AccessError('Only company and policy may be supplied for a draft batch.')
+                raise AccessError(_('Only company and policy may be supplied for a draft batch.'))
             company = self.env['res.company'].browse(vals.get('company_id', self.env.company.id))
             if company not in self.env.companies:
-                raise AccessError('Company is not allowed.')
+                raise AccessError(_('Company is not allowed.'))
             policy = self.env['gt.allocation.policy'].browse(vals.get('policy_id'))
             policy.check_access('read')
             if policy.company_id != company:
-                raise ValidationError('Policy and batch companies must match.')
+                raise ValidationError(_('Policy and batch companies must match.'))
             reference = self.env['ir.sequence'].with_company(company).next_by_code('gt.allocation.batch')
             if not reference:
-                raise ValidationError('An allocation batch sequence must be configured for this company.')
+                raise ValidationError(_('An allocation batch sequence must be configured for this company.'))
             vals.update(name=reference, requested_by=self.env.uid, requested_at=fields.Datetime.now(), product_uom_id=policy.product_id.uom_id.id)
         return super().create(vals_list)
 
     def write(self, vals):
-        raise AccessError('Batch updates require controlled server-side workflow actions.')
+        raise AccessError(_('Batch updates require controlled server-side workflow actions.'))
 
     def _workflow_write(self, vals):
         """Private capability: never exposed by RPC or a context flag."""
         return super(Batch, self).write(vals)
 
     def unlink(self):
-        raise AccessError('Allocation evidence cannot be deleted.')
+        raise AccessError(_('Allocation evidence cannot be deleted.'))
 
     @api.model
     def _save_simulation(self, company, warehouse, product, _normal=False):
@@ -122,9 +122,9 @@ class Batch(models.Model):
         with self.env.cr.savepoint():
             result = engine._calculate(company, warehouse, product)
             if not result['rows'] or (not _normal and result['shortage'] <= 0):
-                raise ValidationError('Only a nonempty shortage simulation can be saved. No-shortage results remain previews.')
+                raise ValidationError(_('Only a nonempty shortage simulation can be saved. No-shortage results remain previews.'))
             if _normal and (result['shortage'] > 0 or result['unmet'] <= 0 or result['allocated'] != result['unmet']):
-                raise ValidationError('NORMAL_STOCK_RELEASE_INVALID: all eligible unmet demand must be fully coverable.')
+                raise ValidationError(_('NORMAL_STOCK_RELEASE_INVALID: all eligible unmet demand must be fully coverable.'))
             batch = self.create({'company_id': company.id, 'policy_id': result['policy'].id})
             batch.check_access('write')
             metrics = {k: result[k] for k in ('pool', 'outstanding', 'reserved', 'unmet', 'shortage', 'allocated', 'remaining', 'unused', 'precision_residual', 'fill_rate', 'coverage', 'excluded_physical')}
@@ -156,9 +156,9 @@ class Batch(models.Model):
             super(Line, self.env['gt.allocation.line'].sudo()).create(vals)
             self.env['gt.allocation.event']._record_event(batch, 'simulation', 'draft', 'simulated', reason='Read-only shortage simulation saved.')
             if abs(sum(batch.line_ids.mapped('proposed_qty')) - float(result['allocated'])) > 1e-8:
-                raise ValidationError('Simulation lines do not reconcile with the batch.')
+                raise ValidationError(_('Simulation lines do not reconcile with the batch.'))
             if result['committed_guard'] != engine._committed_versions(company, warehouse, product):
-                raise ValidationError('Simulation inputs changed while saving; calculate again.')
+                raise ValidationError(_('Simulation inputs changed while saving; calculate again.'))
             return batch
 
 
@@ -207,30 +207,30 @@ class Line(models.Model):
         for batch in self.batch_id:
             for name in ('proposed_qty', 'approved_qty', 'actual_reserved_qty'):
                 if sum(batch.line_ids.mapped(name)) > batch.eligible_available_quantity_snapshot + 1e-8:
-                    raise ValidationError('Batch allocations cannot exceed its eligible pool.')
+                    raise ValidationError(_('Batch allocations cannot exceed its eligible pool.'))
         for rec in self:
             batch, move = rec.batch_id, rec.stock_move_id
             move.check_access('read')
             if (move.company_id != batch.company_id or move.product_id != batch.product_id or rec.product_id != batch.product_id or rec.product_uom_id != batch.product_uom_id or rec.picking_id != move.picking_id or rec.sale_order_line_id != move.sale_line_id or not move.sale_line_id or rec.sale_order_id != move.sale_line_id.order_id or rec.commercial_partner_id != rec.sale_order_id.partner_id.commercial_partner_id):
-                raise ValidationError('Inconsistent allocation demand relationships.')
+                raise ValidationError(_('Inconsistent allocation demand relationships.'))
             wh = batch.warehouse_id
             if move.restrict_partner_id or move.picking_id.owner_id or move.move_line_ids.filtered('owner_id'):
-                raise ValidationError('Third-party-owned demand and reservations are not supported.')
+                raise ValidationError(_('Third-party-owned demand and reservations are not supported.'))
             if (move.state not in ('confirmed', 'partially_available', 'assigned', 'waiting') or rec.sale_order_id.state != 'sale' or move.picking_type_id != wh.out_type_id or move.location_id != wh.lot_stock_id or move.location_dest_id.usage != 'customer' or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or move.product_id.tracking or not move.product_id.is_storable):
-                raise ValidationError('Unsupported demand cannot be included.')
+                raise ValidationError(_('Unsupported demand cannot be included.'))
             for name in quantities:
                 value = rec[name]
                 if not math.isfinite(value) or value < 0 or abs(value - rec.product_uom_id.round(value)) > 1e-8:
-                    raise ValidationError('Quantities must be finite, nonnegative and use product base UoM precision.')
+                    raise ValidationError(_('Quantities must be finite, nonnegative and use product base UoM precision.'))
             if any(rec[x] > rec.eligible_unmet_demand_snapshot for x in ('proposed_qty', 'approved_qty', 'actual_reserved_qty')):
-                raise ValidationError('An allocation cannot exceed eligible unmet demand.')
+                raise ValidationError(_('An allocation cannot exceed eligible unmet demand.'))
 
     @api.model_create_multi
     def create(self, vals_list):
-        raise AccessError('Only the future trusted simulation service may create demand snapshots.')
+        raise AccessError(_('Only the future trusted simulation service may create demand snapshots.'))
 
     def write(self, vals):
-        raise AccessError('Demand snapshots are protected.')
+        raise AccessError(_('Demand snapshots are protected.'))
 
     def _review_write(self, vals):
         result = super(Line, self).write(vals)
@@ -238,7 +238,7 @@ class Line(models.Model):
         return result
 
     def unlink(self):
-        raise AccessError('Demand snapshots cannot be deleted.')
+        raise AccessError(_('Demand snapshots cannot be deleted.'))
 
     @api.model
     def _snapshot_values(self, row, result, batch_id=False):
@@ -301,7 +301,7 @@ class Event(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        raise AccessError('Audit events can only be generated by trusted business actions.')
+        raise AccessError(_('Audit events can only be generated by trusted business actions.'))
 
     def _record_event(self, batch, event_type, previous_state, new_state, reason=None, old_values=None, new_values=None):
         # Private ORM method: RPC cannot call it; no client-controlled bypass flag.
@@ -332,7 +332,7 @@ class Event(models.Model):
         return domain
 
     def write(self, vals):
-        raise AccessError('Audit events are immutable.')
+        raise AccessError(_('Audit events are immutable.'))
 
     def unlink(self):
-        raise AccessError('Audit events are immutable.')
+        raise AccessError(_('Audit events are immutable.'))

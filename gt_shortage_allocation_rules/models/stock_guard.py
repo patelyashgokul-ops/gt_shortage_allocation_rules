@@ -1,7 +1,7 @@
 # Copyright 2026 Golok Technology
 import math
 
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .stock_fence import capability, permitted, reservation_scope, extra_authorization
@@ -13,7 +13,7 @@ def fence_moves(moves):
 
 def managed_actor(env, holds):
     if holds and env.user.has_group('gt_shortage_allocation_rules.group_auditor') and not env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-        raise AccessError('Allocation Auditors have read-only access to managed stock operations.')
+        raise AccessError(_('Allocation Auditors have read-only access to managed stock operations.'))
 
 
 def stale_approvals(moves):
@@ -23,9 +23,9 @@ def stale_approvals(moves):
     batches = moves.env['gt.allocation.batch'].sudo().search([
         ('state', '=', 'approved'), ('source_move_ids', 'in', moves.ids)], order='id', limit=20001)
     if len(batches) > 20000:
-        raise ValidationError('Too many affected approvals; resolve historical planning scope first.')
+        raise ValidationError(_('Too many affected approvals; resolve historical planning scope first.'))
     for batch in batches:
-        batch._mark_stale('Native demand changed after approval. Create and approve a new simulation.', 'EXECUTION_SOURCE_CHANGED')
+        batch._mark_stale(_('Native demand changed after approval. Create and approve a new simulation.'), 'EXECUTION_SOURCE_CHANGED')
 
 
 class Move(models.Model):
@@ -68,7 +68,7 @@ class Move(models.Model):
         prior = self.env['gt.allocation.hold'].sudo().search([
             ('sale_line_id', 'in', candidates.sale_line_id.ids), ('scope_id.state', '=', 'active')], order='id', limit=20001) if candidates else self.env['gt.allocation.hold'].sudo()
         if len(prior) > 20000:
-            raise ValidationError('Managed sales lineage exceeds the supported bounded operation size.')
+            raise ValidationError(_('Managed sales lineage exceeds the supported bounded operation size.'))
         scopes_by_sale = {hold.sale_line_id.id: hold.scope_id for hold in prior}
         for move in self:
             if move.sudo().gt_allocation_hold_id or not move.sale_line_id or move.location_dest_id.usage != 'customer':
@@ -78,7 +78,7 @@ class Move(models.Model):
                     move.location_id != previous_scope.warehouse_id.lot_stock_id or move.picking_type_id != previous_scope.warehouse_id.out_type_id or
                     move.origin_returned_move_id or move.procure_method != 'make_to_stock' or move.move_orig_ids or move.move_dest_ids or
                     move.is_scrap or move.restrict_partner_id or move.picking_id.owner_id):
-                raise ValidationError('Managed sales demand cannot escape its authorization through another operation, return flag or unsupported procurement route. Use a supported allocation or controlled native resolution.')
+                raise ValidationError(_('Managed sales demand cannot escape its authorization through another operation, return flag or unsupported procurement route. Use a supported allocation or controlled native resolution.'))
             if (move.procure_method != 'make_to_stock' or
                     move.move_orig_ids or move.move_dest_ids or move.is_scrap or move.restrict_partner_id or move.picking_id.owner_id):
                 continue
@@ -87,7 +87,7 @@ class Move(models.Model):
                 ('warehouse_id.out_type_id', '=', move.picking_type_id.id)], limit=1)
             if scopes:
                 if move.origin_returned_move_id:
-                    raise ValidationError('An outgoing customer return flag does not authorize additional managed sales delivery. Genuine customer returns into stock remain supported.')
+                    raise ValidationError(_('An outgoing customer return flag does not authorize additional managed sales delivery. Genuine customer returns into stock remain supported.'))
                 # A new move never acquires a later reservation as baseline.
                 self.env['gt.allocation.hold']._enroll(scopes, move, baseline=0)
 
@@ -104,24 +104,24 @@ class Move(models.Model):
         lineage = []
         for value in values:
             if any(name.startswith('gt_allocation_') for name in value) and not permitted({'done', 'enroll'}):
-                raise AccessError('Managed lineage cannot be supplied by an RPC client or import.')
+                raise AccessError(_('Managed lineage cannot be supplied by an RPC client or import.'))
             lineage.append(value.pop('gt_allocation_hold_id', False))
             if not value.get('sale_line_id') and self._gt_unattributed(
                     self.env['stock.picking'].browse(value.get('picking_id')),
                     self.env['product.product'].browse(value.get('product_id')),
                     self.env['stock.location'].browse(value.get('location_dest_id'))):
-                raise ValidationError('Managed customer deliveries cannot include unattributed extra product moves. Use confirmed sales demand.')
+                raise ValidationError(_('Managed customer deliveries cannot include unattributed extra product moves. Use confirmed sales demand.'))
         self.env['gt.allocation.stock.fence']._keys([(v.get('company_id') or self.env.company.id, v.get('product_id'), v.get('location_id')) for v in values])
         with self.env.cr.savepoint():
             records = super().create(values)
             for move, hold_id in zip(records, lineage):
                 if not move.sale_line_id and self._gt_unattributed(move.picking_id, move.product_id, move.location_dest_id):
-                    raise ValidationError('Managed customer delivery requires attributable confirmed sales demand.')
+                    raise ValidationError(_('Managed customer delivery requires attributable confirmed sales demand.'))
                 if hold_id:
                     hold = self.env['gt.allocation.hold'].sudo().browse(hold_id)
                     if (not permitted({'done', 'enroll'}, hold_id) or move.company_id != hold.company_id or
                             move.product_id != hold.product_id or move.sale_line_id != hold.sale_line_id):
-                        raise AccessError('Backorder lineage must retain its original company, product and sales demand.')
+                        raise AccessError(_('Backorder lineage must retain its original company, product and sales demand.'))
                     with capability('enroll', holds=[hold_id]):
                         move.sudo().write({'gt_allocation_hold_id': hold_id})
             records._gt_enroll_new()
@@ -133,9 +133,9 @@ class Move(models.Model):
             picking = self.env['stock.picking'].browse(values['picking_id'])
             for move in self:
                 if not move.sale_line_id and self._gt_unattributed(picking, move.product_id, move.location_dest_id):
-                    raise ValidationError('An unmanaged product move cannot be inserted into its managed customer delivery.')
+                    raise ValidationError(_('An unmanaged product move cannot be inserted into its managed customer delivery.'))
         if any(name.startswith('gt_allocation_') for name in values) and not permitted({'enroll', 'done'}):
-            raise AccessError('Managed stock lineage is server controlled.')
+            raise AccessError(_('Managed stock lineage is server controlled.'))
         holds = self._gt_holds()
         managed_actor(self.env, holds)
         if holds:
@@ -143,33 +143,33 @@ class Move(models.Model):
                 holds._assert_native_precision()
             if 'state' in values and values['state'] in ('done', 'cancel', 'draft') and not all(
                     permitted({'done', 'cancel'}, hold.id) for hold in holds):
-                raise AccessError('Use native delivery validation or cancellation; managed stock state cannot be imported.')
+                raise AccessError(_('Use native delivery validation or cancellation; managed stock state cannot be imported.'))
             identities = {'product_id', 'company_id', 'sale_line_id', 'location_id', 'location_dest_id',
                           'uom_id', 'procure_method', 'move_orig_ids', 'move_dest_ids', 'route_ids', 'restrict_partner_id', 'picking_id'}
             if identities.intersection(values) and not all(permitted({'done', 'cancel'}, h.id) for h in holds):
                 if any(h._authorization() or h.entitlement_ids or h.protected_qty for h in holds) or any(m.state == 'done' for m in self):
-                    raise ValidationError('Managed demand identity cannot transfer existing stock authorization. Cancel/reconcile it first.')
+                    raise ValidationError(_('Managed demand identity cannot transfer existing stock authorization. Cancel/reconcile it first.'))
             if 'quantity' in values:
                 quantity = values['quantity']
                 if not isinstance(quantity, (int, float)) or not math.isfinite(quantity) or quantity < 0:
-                    raise ValidationError('Enter a finite nonnegative native quantity.')
+                    raise ValidationError(_('Enter a finite nonnegative native quantity.'))
                 for move in self.filtered(lambda m: m.sudo().gt_allocation_hold_id):
                     hold = move.sudo().gt_allocation_hold_id
                     base = move.uom_id._compute_quantity(quantity, move.product_id.uom_id, round=False)
                     other = hold._reserved()-sum(move.move_line_ids.mapped('quantity_product_uom'))
                     if move.product_id.uom_id.compare(base+other, hold._authorization()+extra_authorization(hold.id)) > 0:
-                        raise ValidationError('UNAUTHORIZED_DELIVERY: additional applied allocation is required.')
+                        raise ValidationError(_('UNAUTHORIZED_DELIVERY: additional applied allocation is required.'))
         if holds and 'product_qty' in values:
-            raise AccessError('Native computed demand quantities cannot be imported on managed moves.')
+            raise AccessError(_('Native computed demand quantities cannot be imported on managed moves.'))
         native_quantity = 'product_uom_qty' in values and not any(permitted({'done', 'cancel'}, h.id) for h in holds)
         reducing = self.filtered(lambda m: m.sudo().gt_allocation_hold_id and native_quantity
                                  and values['product_uom_qty'] < m.product_uom_qty)._gt_holds()
         before_reserved = {h.id: h._reserved() for h in reducing}
         if values.keys() & {'quantity', 'product_uom_qty', 'move_line_ids'} and any(
                 h.attention and not permitted({'done', 'cancel', 'release'}, h.id) for h in holds):
-            raise ValidationError('Resolve allocation reservation drift before changing managed quantities.')
+            raise ValidationError(_('Resolve allocation reservation drift before changing managed quantities.'))
         if native_quantity and any(m.state == 'done' for m in self if m.sudo().gt_allocation_hold_id):
-            raise ValidationError('Completed managed delivery evidence is immutable. Use a native return.')
+            raise ValidationError(_('Completed managed delivery evidence is immutable. Use a native return.'))
         kind = 'demand' if reducing else ('prepare' if 'quantity' in values else 'mutation')
         capability_holds = reducing if reducing else holds
         with self.env.cr.savepoint(), capability(kind, holds=capability_holds.ids, scopes=holds.scope_id):
@@ -210,13 +210,13 @@ class Move(models.Model):
 
     def _merge_moves(self, merge_into=False):
         if self._gt_holds() or (merge_into and merge_into._gt_holds()):
-            raise ValidationError('UNSUPPORTED_MOVE_SPLIT: managed move merging requires controlled attribution.')
+            raise ValidationError(_('UNSUPPORTED_MOVE_SPLIT: managed move merging requires controlled attribution.'))
         return super()._merge_moves(merge_into=merge_into)
 
     def _split(self, qty, restrict_partner_id=False):
         hold = self.sudo().gt_allocation_hold_id
         if hold and not permitted({'done'}, hold.id):
-            raise ValidationError('UNSUPPORTED_MOVE_SPLIT: use native partial delivery and its controlled backorder.')
+            raise ValidationError(_('UNSUPPORTED_MOVE_SPLIT: use native partial delivery and its controlled backorder.'))
         result = super()._split(qty, restrict_partner_id=restrict_partner_id)
         if hold:
             for values in result:
@@ -230,7 +230,7 @@ class Move(models.Model):
         if hold:
             hold._assert_identity()
             if hold.attention:
-                raise ValidationError('Resolve allocation reservation drift before assigning stock.')
+                raise ValidationError(_('Resolve allocation reservation drift before assigning stock.'))
             remaining = max(0, hold._authorization()+extra_authorization(hold.id)-hold._reserved())
             need = min(need, remaining)
             if need <= 0:
@@ -263,7 +263,7 @@ class Move(models.Model):
         holds = self._gt_holds()
         holds._assert_native_precision()
         if any(not permitted({'cancel', 'done', 'demand', 'release'}, h.id) for h in holds):
-            raise ValidationError('Use Allocation Manager controlled release for elective managed unreservation.')
+            raise ValidationError(_('Use Allocation Manager controlled release for elective managed unreservation.'))
         return super()._do_unreserve()
 
     def _action_cancel(self):
@@ -294,14 +294,14 @@ class Move(models.Model):
                 continue
             quantity = move.uom_id._compute_quantity(move._get_picked_quantity(), move.product_id.uom_id, round=False) if move.picked else 0
             if quantity > sum(move.move_line_ids.mapped('quantity_product_uom'))+1e-8:
-                raise ValidationError('UNAUTHORIZED_DELIVERY: actual native reserved quantity is required.')
+                raise ValidationError(_('UNAUTHORIZED_DELIVERY: actual native reserved quantity is required.'))
             pending[move.id] = quantity
         with self.env.cr.savepoint(), capability('done', holds=holds.ids, scopes=holds.scope_id):
             result = super()._action_done(cancel_backorder=cancel_backorder)
             for move in result.filtered(lambda m: m.sudo().gt_allocation_hold_id):
                 actual = sum(move.move_line_ids.mapped('quantity_product_uom'))
                 if move.id not in pending or move.product_id.uom_id.compare(actual, pending[move.id]):
-                    raise ValidationError('Native delivery result differs from the validated authorized quantity.')
+                    raise ValidationError(_('Native delivery result differs from the validated authorized quantity.'))
                 move.sudo().gt_allocation_hold_id._consume(actual, move)
             for hold in holds:
                 excess = max(0, hold._authorization()-hold._outstanding())
@@ -315,7 +315,7 @@ class Move(models.Model):
 
     def unlink(self):
         if self._gt_holds():
-            raise ValidationError('Managed native move history must be retained. Use native cancellation.')
+            raise ValidationError(_('Managed native move history must be retained. Use native cancellation.'))
         return super().unlink()
 
 
@@ -332,7 +332,7 @@ class MoveLine(models.Model):
             if not value.get('move_id') and value.get('picking_id'):
                 picking = self.env['stock.picking'].browse(value['picking_id'])
                 if picking.move_ids.sudo().filtered(lambda m: m.gt_allocation_hold_id and m.product_id.id == value.get('product_id')):
-                    raise ValidationError('Select the existing managed sales move when entering delivery quantities.')
+                    raise ValidationError(_('Select the existing managed sales move when entering delivery quantities.'))
         moves = self.env['stock.move'].browse([v['move_id'] for v in values if v.get('move_id')])
         fence_moves(moves)
         moves._gt_enroll_new()
@@ -344,7 +344,7 @@ class MoveLine(models.Model):
             managed_actor(self.env, holds)
             if any(line.state in ('done', 'cancel') and not permitted({'done'}, line.move_id.sudo().gt_allocation_hold_id.id)
                    for line in records if line.move_id.sudo().gt_allocation_hold_id):
-                raise ValidationError('Completed managed deliveries cannot acquire additional move lines.')
+                raise ValidationError(_('Completed managed deliveries cannot acquire additional move lines.'))
             holds._assert_limit()
             if not permitted({'execute', 'probe', 'assignment'}):
                 holds._native_consistency()
@@ -360,19 +360,19 @@ class MoveLine(models.Model):
         if values.get('move_id'):
             destination = self.env['stock.move'].browse(values['move_id']).sudo().gt_allocation_hold_id
             if destination and not permitted({'done', 'enroll'}, destination.id):
-                raise AccessError('Existing move lines cannot be reassigned into a managed allocation.')
+                raise AccessError(_('Existing move lines cannot be reassigned into a managed allocation.'))
         if holds:
             if any(line.state == 'done' for line in self if line.move_id.sudo().gt_allocation_hold_id) and values.keys() & {
                     'quantity', 'uom_id', 'product_id', 'location_id', 'location_dest_id', 'owner_id', 'lot_id', 'lot_name',
                     'package_id', 'result_package_id', 'state', 'move_id', 'picking_id', 'quant_id', 'company_id'}:
-                raise ValidationError('Completed managed move-line evidence is immutable. Use a native return.')
+                raise ValidationError(_('Completed managed move-line evidence is immutable. Use a native return.'))
             if values.keys() & {'move_id', 'product_id', 'company_id', 'state'} and not permitted({'done', 'enroll'}):
-                raise AccessError('Managed reservation identity cannot be imported or reassigned.')
+                raise AccessError(_('Managed reservation identity cannot be imported or reassigned.'))
             if 'quantity' in values and any(values['quantity'] < line.quantity for line in self) and not all(
                     permitted({'prepare', 'release', 'cancel', 'demand', 'done', 'assignment', 'execute', 'probe'}, h.id) for h in holds):
-                raise ValidationError('Prepare a native partial quantity on the move, or request manager controlled release.')
+                raise ValidationError(_('Prepare a native partial quantity on the move, or request manager controlled release.'))
         if holds and 'quantity_product_uom' in values:
-            raise AccessError('Native computed reservation quantities cannot be imported.')
+            raise AccessError(_('Native computed reservation quantities cannot be imported.'))
         with self.env.cr.savepoint(), capability('quant', holds=holds.ids, scopes=holds.scope_id):
             result = super().write(values)
             self.move_id._gt_enroll_new()
@@ -391,14 +391,14 @@ class MoveLine(models.Model):
         holds = self._gt_holds()
         holds._assert_native_precision()
         if any(not permitted({'done', 'cancel', 'release', 'demand', 'prepare'}, h.id) for h in holds):
-            raise ValidationError('Managed reservation removal requires native cancellation/delivery or manager controlled release.')
+            raise ValidationError(_('Managed reservation removal requires native cancellation/delivery or manager controlled release.'))
         with capability('quant', holds=holds.ids, scopes=holds.scope_id):
             return super().unlink()
 
     def _action_done(self):
         holds = self._gt_holds()
         if any(not permitted({'done'}, h.id) for h in holds):
-            raise AccessError('Use native picking/move validation for managed delivery.')
+            raise AccessError(_('Use native picking/move validation for managed delivery.'))
         with capability('quant', holds=holds.ids, scopes=holds.scope_id):
             return super()._action_done()
 
@@ -440,7 +440,7 @@ class Quant(models.Model):
                     ('company_id', '=', location.company_id.id), ('product_id', '=', value.get('product_id')),
                     ('location_ids', 'in', location.ids)], limit=1)
                 if scopes:
-                    raise AccessError('Native move-line reservation is required; managed quant reservations cannot be imported.')
+                    raise AccessError(_('Native move-line reservation is required; managed quant reservations cannot be imported.'))
         self.env['gt.allocation.stock.fence']._keys(keys)
         return super().create(values)
 
@@ -448,16 +448,16 @@ class Quant(models.Model):
         self.env['gt.allocation.stock.fence']._keys([(q.company_id.id, q.product_id.id, q.location_id.id) for q in self])
         scopes = self._gt_scopes()
         if scopes and 'reserved_quantity' in values and not permitted({'quant'}):
-            raise AccessError('Managed quant reservations can change only through verified native move-line operations.')
+            raise AccessError(_('Managed quant reservations can change only through verified native move-line operations.'))
         if scopes and any(q.reserved_quantity for q in self) and values.keys() & {'product_id', 'location_id', 'company_id', 'owner_id', 'package_id', 'lot_id'}:
-            raise ValidationError('Resolve managed reservations before changing quant identity.')
+            raise ValidationError(_('Resolve managed reservations before changing quant identity.'))
         result = super().write(values)
         if scopes and 'quantity' in values and not permitted({'quant'}):
             for scope in scopes:
                 holds = self.env['gt.allocation.hold'].sudo().search([
                     ('scope_id', '=', scope.id), ('move_ids', 'any', [('state', 'not in', ['done', 'cancel'])])], limit=20001)
                 if len(holds) > 20000:
-                    raise ValidationError('Native adjustment requires a narrower managed reconciliation scope.')
+                    raise ValidationError(_('Native adjustment requires a narrower managed reconciliation scope.'))
                 try:
                     holds._native_consistency()
                 except ValidationError as exc:
@@ -474,7 +474,7 @@ class Quant(models.Model):
 
     def unlink(self):
         if self._gt_scopes() and any(self.mapped('reserved_quantity')):
-            raise ValidationError('Reserved managed stock cannot be deleted.')
+            raise ValidationError(_('Reserved managed stock cannot be deleted.'))
         return super().unlink()
 
 
@@ -486,14 +486,14 @@ class SaleLine(models.Model):
         held = self.move_ids._gt_holds()
         if held and values.keys() & {'product_id', 'order_id', 'product_uom_id', 'route_ids'} and any(
                 h._authorization() or h.entitlement_ids or h.move_ids.filtered(lambda m: m.state == 'done') for h in held):
-            raise ValidationError('Resolve managed authorization before changing sales demand identity.')
+            raise ValidationError(_('Resolve managed authorization before changing sales demand identity.'))
         with self.env.cr.savepoint():
             if held and 'product_uom_qty' in values:
                 for sale in self:
                     if not sale.move_ids._gt_holds() or values['product_uom_qty'] >= sale.product_uom_qty:
                         continue
                     if values['product_uom_qty'] < sale.qty_delivered:
-                        raise ValidationError('Use a native return before reducing ordered quantity below completed delivery.')
+                        raise ValidationError(_('Use a native return before reducing ordered quantity below completed delivery.'))
                     decrease = sale.product_uom_id._compute_quantity(
                         sale.product_uom_qty-values['product_uom_qty'], sale.product_id.uom_id, round=False)
                     for move in sale.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')).sorted('id', reverse=True):
@@ -508,7 +508,7 @@ class SaleLine(models.Model):
                         if sale.product_id.uom_id.is_zero(decrease):
                             break
                     if not sale.product_id.uom_id.is_zero(decrease):
-                        raise ValidationError('Native remaining demand cannot absorb this reduction safely.')
+                        raise ValidationError(_('Native remaining demand cannot absorb this reduction safely.'))
             # Native procurement now sees the already reduced open demand; no
             # negative-move merge can destroy managed lineage or grant history.
             result = super().write(values)
@@ -526,7 +526,7 @@ class SaleOrder(models.Model):
         holds = moves._gt_holds()
         if holds and values.keys() & {'company_id', 'warehouse_id', 'partner_id', 'partner_shipping_id'} and any(
                 h._authorization() or h.entitlement_ids or h.move_ids.filtered(lambda m: m.state == 'done') for h in holds):
-            raise ValidationError('Resolve managed reservations before changing customer, company or warehouse.')
+            raise ValidationError(_('Resolve managed reservations before changing customer, company or warehouse.'))
         result = super().write(values)
         if holds and values.keys() & {'company_id', 'warehouse_id', 'partner_id', 'partner_shipping_id', 'state'}:
             stale_approvals(moves)
@@ -554,5 +554,5 @@ class Picking(models.Model):
         holds = self.move_ids._gt_holds()
         if holds and values.keys() & {'company_id', 'partner_id', 'picking_type_id', 'location_id', 'location_dest_id', 'owner_id'}:
             if any(h._authorization() or h.entitlement_ids or h.protected_qty for h in holds):
-                raise ValidationError('Resolve managed reservations before changing delivery identity.')
+                raise ValidationError(_('Resolve managed reservations before changing delivery identity.'))
         return super().write(values)

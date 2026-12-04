@@ -3,7 +3,7 @@ import logging
 import uuid
 
 from psycopg2.errors import SerializationFailure, DeadlockDetected
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError
 
@@ -90,8 +90,8 @@ class Batch(models.Model):
 
     def _existing_execution(self):
         if not self.execution_evidence or fingerprint(self.execution_evidence) != self.execution_fingerprint:
-            raise ValidationError('Execution evidence integrity failed. Manager reconciliation is required.')
-        return self._notification('Already applied: %s. Historical verified additional reservation: %s. No additional stock was reserved.' %
+            raise ValidationError(_('Execution evidence integrity failed. Manager reconciliation is required.'))
+        return self._notification(_('Already applied: %s. Historical verified additional reservation: %s. No additional stock was reserved.') %
                                   (self.execution_reference, self.actual_reserved_quantity))
 
     def _request_execution(self, expected_revision, expected_fingerprint):
@@ -100,21 +100,21 @@ class Batch(models.Model):
             self.env['gt.allocation.stock.fence']._configuration([self.company_id.id], exclusive=True)
         self._execution_lock()
         if expected_revision != self.approval_review_revision or expected_fingerprint != self.approval_fingerprint:
-            raise ValidationError('Approval changed. Reopen the execution confirmation.')
+            raise ValidationError(_('Approval changed. Reopen the execution confirmation.'))
         if self.state in ('applied', 'closed'):
             return self._existing_execution()
         self._verify_approval()
         try:
             result = self.env['gt.allocation.engine']._collect(self.company_id, self.warehouse_id, self.product_id)
             if result['fingerprint'] != self.source_fingerprint:
-                self._mark_stale('Stock, demand or policy changed after approval. Create a new simulation.', 'EXECUTION_SOURCE_CHANGED')
-                return self._notification('Allocation is stale. No stock was reserved; create and approve a new simulation.', True)
+                self._mark_stale(_('Stock, demand or policy changed after approval. Create a new simulation.'), 'EXECUTION_SOURCE_CHANGED')
+                return self._notification(_('Allocation is stale. No stock was reserved; create and approve a new simulation.'), True)
             # These exceptions describe a completely rolled-back attempt, not
             # active stock rights. Keep them unresolved until a verified retry
             # succeeds; source integrity and all native postconditions still run.
             self._validate_quantities(result, execution_retry=True)
             if self._overlapping_approvals():
-                raise ValidationError('CONCURRENT_EXECUTION: an outstanding approved batch overlaps this stock scope.')
+                raise ValidationError(_('CONCURRENT_EXECUTION: an outstanding approved batch overlaps this stock scope.'))
         except (SerializationFailure, DeadlockDetected, AccessError):
             raise
         except ValidationError as exc:
@@ -142,8 +142,8 @@ class Batch(models.Model):
             except Exception:
                 _logger.exception('Failed to persist allocation failure evidence for batch %s', self.id)
                 message += ' Failure history could not be saved; administrator review is required.'
-            return self._notification('The complete reservation operation was rolled back. '+message, True)
-        return self._notification('Native stock reservations independently verified and applied: '+self.execution_reference)
+            return self._notification(_('The complete reservation operation was rolled back. ')+message, True)
+        return self._notification(_('Native stock reservations independently verified and applied: ')+self.execution_reference)
 
     def _execute_native(self):
         """Caller owns the savepoint, product/location fences and batch row."""
@@ -151,23 +151,23 @@ class Batch(models.Model):
         scope = self.managed_scope_id.sudo()
         holds = self.line_ids.stock_move_id.sudo().gt_allocation_hold_id
         if holds.filtered('attention'):
-            raise ValidationError('RESERVATION_DRIFT: resolve open managed stock exceptions before execution.')
+            raise ValidationError(_('RESERVATION_DRIFT: resolve open managed stock exceptions before execution.'))
         holds._assert_limit()
         holds._native_consistency()
         if any(self.line_ids.mapped('approved_qty')):
             active = self.env['gt.allocation.hold'].sudo().search([
                 ('scope_id', '=', scope.id), ('move_ids', 'any', [('state', 'not in', ['done', 'cancel'])])], order='id', limit=20001)
             if len(active) > 20000:
-                raise ValidationError('ENTITLEMENT_INCONSISTENCY: narrow the active managed scope before execution.')
+                raise ValidationError(_('ENTITLEMENT_INCONSISTENCY: narrow the active managed scope before execution.'))
             if any(self.product_id.uom_id.compare(h._authorization(), h._reserved()) > 0 for h in active):
-                raise ValidationError('ENTITLEMENT_INCONSISTENCY: existing unconsumed authorization is not currently reserved. Complete the native operation and Check Availability within its existing coverage, or explicitly retire the unused authorization through manager controlled release before granting additional allocation.')
+                raise ValidationError(_('ENTITLEMENT_INCONSISTENCY: existing unconsumed authorization is not currently reserved. Complete the native operation and Check Availability within its existing coverage, or explicitly retire the unused authorization through manager controlled release before granting additional allocation.'))
         self.line_ids.stock_move_id.check_access('write')
         self.env['stock.move.line'].check_access('create')
         diagnostic = self.env['gt.allocation.native.diagnostic']
         before = diagnostic._snapshot(self)
         extras = {line.stock_move_id.gt_allocation_hold_id.id: line.approved_qty for line in self.line_ids}
         reference = ('NORMAL/' if self.operation_kind == 'normal' else 'ALLOC/')+uuid.uuid4().hex
-        self._event('execution_requested', 'approved', 'Manager confirmed exact additional native reservation.')
+        self._event('execution_requested', 'approved', _('Manager confirmed exact additional native reservation.'))
         with capability('execute', holds=holds.ids, extra=extras, scopes=[scope]):
             for line in self.line_ids.sorted(lambda l: l.stock_move_id.id):
                 if not line.approved_qty:
@@ -207,9 +207,9 @@ class Batch(models.Model):
                 'NATIVE_RESERVATION_FAILED', 'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED',
                 'PROTECTED_RESERVATION_CHANGED', 'ENTITLEMENT_INCONSISTENCY', 'UNAUTHORIZED_RESERVATION', 'PHASE4_RELEASE_BLOCKED')):
             exception._resolve('The complete native reservation retry was independently verified successfully.')
-        self._event('allocation_execution', 'approved', 'All additional native reservations independently verified.',
+        self._event('allocation_execution', 'approved', _('All additional native reservations independently verified.'),
                     new=dict(execution_reference=reference, actual=verified, evidence_fingerprint=self.execution_fingerprint))
-        self._notice('Native additional reservations verified: %s units. Execution %s.' % (verified['actual_total'], reference))
+        self._notice(_('Native additional reservations verified: %s units. Execution %s.') % (verified['actual_total'], reference))
         self.entitlement_ids.sudo().hold_id._reconcile('Successful native allocation execution baseline.')
 
     def action_reconcile(self):
@@ -222,7 +222,7 @@ class Batch(models.Model):
             for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in ('RESERVATION_DRIFT', 'ENTITLEMENT_INCONSISTENCY')):
                 exception._resolve('Native stock and authorization balances reconcile.')
         else:
-            self._exception('RESERVATION_DRIFT', 'Native reservation or delivery attribution differs. Review affected managed demand and retire missing authorization or correct inventory through a native operation.',
+            self._exception('RESERVATION_DRIFT', _('Native reservation or delivery attribution differs. Review affected managed demand and retire missing authorization or correct inventory through a native operation.'),
                 expected=sum(h._authorization() for h in holds), actual=sum(h._reserved() for h in holds),
                 move=holds[:1].root_move_id if len(holds) == 1 else None)
         if self.state == 'applied':
@@ -260,20 +260,20 @@ class Batch(models.Model):
         reason = reason_text(reason)
         holds = self.entitlement_ids.sudo().hold_id
         if not holds._reconcile() or any(self.entitlement_ids.mapped('remaining_qty')):
-            self._exception('CLOSURE_RECONCILIATION_FAILED', 'Consume, release or cancel all remaining batch authorization and resolve native discrepancies before closure.')
-            return self._notification('Closure blocked: reconcile remaining authorization and stock discrepancies.', True)
+            self._exception('CLOSURE_RECONCILIATION_FAILED', _('Consume, release or cancel all remaining batch authorization and resolve native discrepancies before closure.'))
+            return self._notification(_('Closure blocked: reconcile remaining authorization and stock discrepancies.'), True)
         for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in (
                 'RESERVATION_DRIFT', 'ENTITLEMENT_INCONSISTENCY', 'CLOSURE_RECONCILIATION_FAILED')):
             exception._resolve('Fresh native reconciliation and zero remaining batch authorization verified before closure.')
         if self.exception_ids.filtered(lambda e: not e.resolved and e.severity == 'blocking'):
-            return self._notification('Closure blocked: resolve outstanding blocking execution exceptions first.', True)
+            return self._notification(_('Closure blocked: resolve outstanding blocking execution exceptions first.'), True)
         snapshot = canonical([dict(grant=g.id, applied=g.applied_qty, delivered=g.consumed_qty,
             released=g.released_qty, cancelled=g.cancelled_qty, remaining=g.remaining_qty,
             native_reserved=g.current_reserved_qty) for g in self.entitlement_ids])
         self._workflow_write(dict(state='closed', execution_status='closed', closure_reason=reason,
             closed_by=self.env.uid, closed_at=fields.Datetime.now(), final_reconciliation=snapshot))
         self._event('closure', 'applied', reason, new=dict(reconciliation=snapshot))
-        return self._notification('Allocation closed. Managed demand controls remain active.')
+        return self._notification(_('Allocation closed. Managed demand controls remain active.'))
 
 
 class WorkflowEnrollment(models.Model):
