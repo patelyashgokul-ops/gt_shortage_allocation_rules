@@ -79,6 +79,7 @@ class TestReporting(AllocationCase):
         service = self.env['gt.allocation.reporting'].with_user(self.manager)
         for filters in [{'domain': []}, {'model': 'stock.quant'}, {'order': 'id'}, {'company_id': True}, {'warehouse_id': '1'},
                         {'product_id': -1}, {'customer_id': 999999999}, {'strategy': 'sql'}, {'state': 'invalid'},
+                        {'strategy': []}, {'state': {}}, {'state': 0},
                         {'date_from': 'yesterday'}, {'date_from': '2024-01-01', 'date_to': '2026-01-01'},
                         {'date_from': '2026-12-05', 'date_to': '2026-12-01'}]:
             with self.subTest(filters=filters), self.assertRaises((AccessError, ValidationError)):

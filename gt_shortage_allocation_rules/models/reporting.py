@@ -95,8 +95,11 @@ class Reporting(models.AbstractModel):
         if values['customer_id']:
             values['customer_id'] = values['customer_id'].commercial_partner_id
             values['customer_id'].check_access('read')
+            if values['customer_id'].company_id and values['customer_id'].company_id != company:
+                raise AccessError(_('Select a commercial customer available to this company.'))
         for key, selections in [('strategy', ('priority', 'quota', 'proportional')), ('state', tuple(s[0] for s in STATES))]:
-            if values.get(key) and values[key] not in selections:
+            value = values.get(key)
+            if value is not None and value is not False and value != '' and (not isinstance(value, str) or value not in selections):
                 raise ValidationError(_('Invalid strategy or workflow state.'))
         today = fields.Date.context_today(self)
         for key, default in [('date_from', today-timedelta(days=30)), ('date_to', today)]:
@@ -379,6 +382,7 @@ class Reporting(models.AbstractModel):
             date_from=values['date_from'].isoformat(), date_to=values['date_to'].isoformat(),
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
             historical_counts=dict(approved_batches=approved_count, overridden_batches=override_count,
+                released_authorization=None,
                 override_rate=ratio(override_count, approved_count), rejected_batches=sum(row['rejected_activity'] for row in history),
                 closed_batches=sum(row['closed_activity'] for row in history), stale_batches=sum(row['stale_activity'] for row in history)),
             diagnostics=diagnostics, history=history, trend=trend, historical_groups=list(historic_groups.values()),
