@@ -100,6 +100,15 @@ class TestOperations(AllocationCase):
         self.warehouse.out_type_id.reservation_method = 'manual'
         move.gt_allocation_hold_id.scope_id.with_user(self.manager).action_reconcile()
         self.assertFalse(move.gt_allocation_hold_id.attention)
+        precision = self.env['decimal.precision'].search([('name', '=', 'Product Unit')])
+        original_digits = precision.digits
+        precision.digits = original_digits+1
+        move._action_assign()
+        self.assertTrue(move.gt_allocation_hold_id.attention)
+        self.assertEqual(move.quantity, 0)
+        precision.digits = original_digits
+        move.gt_allocation_hold_id.scope_id.with_user(self.manager).action_reconcile()
+        self.assertFalse(move.gt_allocation_hold_id.attention)
 
     def test_operations_protected_only_manager_release(self):
         self.stock_fixture(self.warehouse, self.product, 50)
@@ -110,6 +119,9 @@ class TestOperations(AllocationCase):
         with self.assertRaises(AccessError): hold.with_user(self.operator).action_release_protected()
         action = hold.action_release_protected()
         wizard = hold.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'quantity': 0.333, 'reason': 'Reject a nonrepresentable protected reservation release quantity.'})
+        with self.assertRaises(ValidationError): wizard.action_confirm()
+        self.assertEqual(move.quantity, 30)
         wizard.write({'quantity': 10, 'reason': 'Manager authorizes partial release of the original protected reservation.'})
         wizard.action_confirm()
         self.assertEqual(move.quantity, 20)
@@ -178,6 +190,15 @@ class TestOperations(AllocationCase):
         self.assertEqual(move.quantity, 1)
         self.assertEqual(move.product_uom_qty, 2)
         self.assertEqual(batch.actual_reserved_quantity, 12)
+        release = self.wizard(batch, 'controlled_release')
+        release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=1,
+            reason='Reject release that cannot be exactly represented by the reservation UoM.'))
+        with self.assertRaises(ValidationError): release.action_confirm()
+        self.assertEqual(move.quantity, 1)
+        release.quantity = 1.2
+        release.action_confirm()
+        self.assertAlmostEqual(move.quantity, .9)
+        self.assertAlmostEqual(batch.entitlement_ids.released_qty, 1.2)
 
     def test_operations_unapplied_approval_is_not_reservation_right(self):
         batch, move = self.single()
@@ -305,6 +326,10 @@ class TestOperations(AllocationCase):
         batch, move = self.single()
         self.apply(batch)
         wizard = self.wizard(batch, 'controlled_release')
+        wizard.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=.333,
+            reason='Reject a manager quantity outside native product precision.'))
+        with self.assertRaises(ValidationError): wizard.action_confirm()
+        self.assertEqual(move.quantity, 60)
         wizard.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=20,
                           reason='Manager releases surplus allocation coverage for this customer.'))
         wizard.action_confirm()
