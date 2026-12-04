@@ -388,6 +388,12 @@ class Workflow(models.Model):
         return self._notification('Reviewed quantities updated.')
 
     def _approval_digest(self):
+        # Authorize the complete batch/source access domain once. The remaining
+        # operation hashes immutable server evidence and performs no mutation or
+        # disclosure; bounded elevation avoids repeating that entire domain for
+        # every protected field of every line.
+        self.check_access('read')
+        self = self.sudo()
         # Json fields return a defensive deep copy. Read the potentially large
         # snapshot once, rather than copying it for every allocation line.
         move_uoms = {move['id']: move['uom'] for move in self.source_snapshot['moves']}
