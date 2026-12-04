@@ -663,6 +663,7 @@ class TestOperations(AllocationCase):
         with self.assertRaises(ValidationError): move.write({'company_id': other.id})
         with self.assertRaises(ValidationError): move.sale_line_id.order_id.write({'partner_id': self.other.id})
         with self.assertRaises(ValidationError): move.sale_line_id.write({'product_id': self.make_product('Unrelated identity').id})
+        with self.assertRaises(ValidationError): self.product.product_tmpl_id.write({'uom_id': self.env.ref('uom.product_uom_dozen').id})
 
     def test_operations_two_company_execution_and_backorder_visibility(self):
         batch, move = self.single()
