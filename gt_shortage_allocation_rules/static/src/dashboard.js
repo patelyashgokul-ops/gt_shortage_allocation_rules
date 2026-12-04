@@ -66,6 +66,7 @@ export class AllocationDashboard extends Component {
             shortage: _t("Shortage Cases by Product"), historical: _t("Proposed vs Approved vs Applied — Selected Product"),
             priority: _t("Affected Customers by Current Priority"), trend: _t("Allocation Activity by Event Date") };
         this.historicalCards = [
+            { key: "simulated_batches", label: _t("Simulation Activity — Batches") },
             { key: "approved_batches", label: _t("Approval Activity — Batches") },
             { key: "overridden_batches", label: _t("Approved Batches With Overrides") },
             { key: "override_rate", label: _t("Override Rate %") },
@@ -278,12 +279,23 @@ export class AllocationDashboard extends Component {
         };
         if (this.state.tab === "live") fields.live.push(["excluded_demand_count", _t("Excluded Demand Cases")],
             ["diagnostic_reason", _t("Demand Exclusion Reasons")], ["excluded_stock", _t("Excluded Physical Stock")],
-            ["stock_exclusion_reasons", _t("Stock Exclusion Reasons")]);
+            ["stock_exclusion_reasons", _t("Stock Exclusion Reasons")], ["reference", _t("Internal Reference")], ["category", _t("Product Category")],
+            ["policy", _t("Policy")], ["strategy", _t("Strategy")], ["protected", _t("Protected Coverage")], ["customers", _t("Affected Customers")],
+            ["orders", _t("Affected Orders")], ["earliest", _t("Earliest Delivery")], ["blocking_exceptions", _t("Blocking Exceptions")], ["calculated_at", _t("Calculated At")]);
+        if (this.state.tab === "customers") fields.customers.push(["earliest", _t("Earliest Delivery")], ["batches", _t("Active Allocations")], ["exceptions", _t("Exceptions")]);
+        if (this.state.tab === "pending") fields.pending.push(["priority", _t("Current Priority")], ["allocation_status", _t("Allocation Status")], ["batches", _t("Allocation References")], ["normal_candidate", _t("Full-scope Release Review")]);
+        if (this.state.tab === "history") fields.history.push(["policy", _t("Policy")], ["strategy", _t("Strategy")], ["requested_by", _t("Requested By")],
+            ["approved_by", _t("Approved By")], ["applied_by", _t("Executed By")], ["simulation_at", _t("Simulation Date")], ["approved_at", _t("Approval Date")],
+            ["applied_at", _t("Execution Date")], ["reviewed", _t("Final Reviewed Snapshot")], ["override_difference", _t("Override Difference")], ["overridden_lines", _t("Overridden Lines")],
+            ["proposal_coverage", _t("Proposal Coverage %")], ["approval_coverage", _t("Approval Coverage %")]);
+        if (this.state.tab === "reconciliation") fields.reconciliation.push(["execution", _t("Execution Reference")], ["order", _t("Sales Order")],
+            ["picking", _t("Original Delivery")], ["original_move", _t("Original Move")], ["current_moves", _t("Current Moves / Backorders")], ["approved", _t("Approved Snapshot")], ["cancelled", _t("Cancelled Authorization")]);
+        if (this.state.tab === "exceptions") fields.exceptions.push(["reference", _t("Allocation")], ["age_hours", _t("Age in Hours")], ["responsible", _t("Responsible Reviewer")]);
         return [...common, ...fields[this.state.tab]].map(([key, label]) => ({ key, label }));
     }
     cell(row, key) {
         const value = row[key];
-        if (["scheduled", "detected", "simulation_at", "approved_at", "applied_at"].includes(key)) return this.date(value);
+        if (["scheduled", "detected", "simulation_at", "approved_at", "applied_at", "earliest", "calculated_at"].includes(key)) return this.date(value);
         if (typeof value === "number") return this.fmt(value);
         if (typeof value === "boolean") return value ? _t("Yes") : _t("No");
         return value === null ? _t("Not Applicable") : value || "—";
