@@ -29,7 +29,7 @@
             <div t-if="this.state.loading" role="status" aria-live="polite" class="alert alert-info">Loading authoritative allocation data…</div>
             <div t-if="this.state.error" role="alert" class="alert alert-danger"><t t-out="this.state.error"/></div>
             <t t-if="this.state.data &amp;&amp; !this.state.loading">
-                <p class="small">Last successful refresh (UTC): <t t-out="this.state.data.refreshed_at"/> · <t t-out="this.state.data.company"/></p>
+                <p class="small">Last successful refresh: <t t-out="this.date(this.state.data.refreshed_at)"/> · <t t-out="this.state.data.company"/></p>
                 <div t-foreach="this.state.data.diagnostics" t-as="diagnostic" t-key="diagnostic.scope_id" class="alert alert-danger" role="alert"><strong>Requires Review: <t t-out="diagnostic.product"/></strong> — <t t-out="diagnostic.reason"/></div>
                 <h2>Live Metrics</h2>
                 <div class="gt_allocation_cards mb-4">
@@ -49,7 +49,7 @@
                 <h2>Action Required</h2>
                 <div class="gt_allocation_cards mb-4">
                     <button t-foreach="this.state.data.queues" t-as="queue" t-key="queue.key" class="gt_allocation_card text-start" t-on-click="() =&gt; this.open(queue.action)">
-                        <span t-out="queue.label"/><strong t-out="queue.count"/><small t-out="queue.advice"/><small t-if="queue.oldest">Oldest snapshot (UTC): <t t-out="queue.oldest"/></small>
+                        <span t-out="queue.label"/><strong t-out="this.metric(queue.count)"/><small t-out="queue.advice"/><small t-if="queue.oldest">Oldest pending record: <t t-out="this.date(queue.oldest)"/></small><small t-if="queue.responsible">Requester: <t t-out="queue.responsible"/></small>
                     </button>
                 </div>
                 <section class="gt_allocation_charts mb-4" aria-label="Allocation charts">
@@ -60,6 +60,9 @@
                     <AllocationChart t-if="this.state.data.priority_groups.length" title="this.chartTitles.priority" labels="this.priorityLabels" datasets="this.priorityDatasets"/>
                     <AllocationChart t-if="this.state.data.trend.length" title="this.chartTitles.trend" labels="this.trendLabels" datasets="this.trendDatasets"/>
                 </section>
+                <p class="small text-muted">Chart previews show at most 12 customer or scope rows. Full authorized data is available in the analysis tables below.</p>
+                <details class="mb-3"><summary>Activity trend data</summary><div class="gt_allocation_table"><table class="table table-sm"><thead><tr><th>Event Date</th><th>Submitted</th><th>Approved</th><th>Applied</th><th>Stale</th></tr></thead><tbody><tr t-foreach="this.state.data.trend" t-as="day" t-key="day.date"><td t-out="day.date"/><td t-out="day.submitted || 0"/><td t-out="day.approved || 0"/><td t-out="day.applied || 0"/><td t-out="day.stale || 0"/></tr></tbody></table></div></details>
+                <details class="mb-3"><summary>Priority analysis data</summary><div class="gt_allocation_table"><table class="table table-sm"><thead><tr><th>Current Priority</th><th>Commercial Customers</th></tr></thead><tbody><tr t-foreach="this.state.data.priority_groups" t-as="priority" t-key="priority.priority"><td t-out="priority.priority"/><td t-out="priority.customers"/></tr></tbody></table></div></details>
                 <details class="mb-3"><summary>Workflow chart data</summary><div class="d-flex gap-2 flex-wrap"><button t-foreach="this.state.data.workflow" t-as="entry" t-key="entry.state" class="btn btn-outline-secondary" t-on-click="() =&gt; this.open(entry.action)"><t t-out="entry.label"/>: <t t-out="entry.count"/></button></div></details>
                 <h2>Historical Activity — Separate Event Dates</h2>
                 <p class="small text-muted">Proposal uses simulation time; approval uses approval time; execution uses successful execution time. Applied history remains unchanged after delivery. Execution accuracy excludes unapplied approvals.</p>

@@ -222,6 +222,9 @@ class Reporting(models.AbstractModel):
                     order_ids=list({r['order'] for r in calculation['rows']}),
                     earliest=min((r['scheduled'] for r in calculation['rows'] if r['scheduled']), default=''),
                     protected=sum(protected.values()), move_ids=sorted(move_ids))
+                row['reserved_move_ids'] = [r['move'] for r in calculation['rows'] if r['reserved'] > 0]
+                row['pending_move_ids'] = [r['move'] for r in calculation['rows'] if r['unmet'] > 0]
+                row['quant_ids'] = [q[0] for q in calculation['source']['quants'] if q[1] in calculation['locations'] and not any(q[4:7])]
                 row['requires_review'] = any(hold.attention for hold in holds)
                 summaries.append(row)
                 by_customer = {c['partner']: c for c in calculation['customers']}
@@ -390,7 +393,10 @@ class Reporting(models.AbstractModel):
                 shortages=service._action('gt.allocation.scope', [r['id'] for r in live if r['shortage'] > 0]),
                 customers=service._action('res.partner', list({partner for r in live for partner in r['customer_ids']})),
                 orders=service._action('sale.order', list({order for r in live for order in r['order_ids']})),
-                demand=service._action('stock.move', sorted(seen for r in live for seen in r['move_ids']))),
+                demand=service._action('stock.move', sorted(seen for r in live for seen in r['move_ids'])),
+                reserved=service._action('stock.move', [move for r in live for move in r['reserved_move_ids']]),
+                pending=service._action('stock.move', [move for r in live for move in r['pending_move_ids']]),
+                stock=service._action('stock.quant', [quant for r in live for quant in r['quant_ids']])),
             quantities=quantity, exceptions=[dict(id=e.id, code=e.code, severity=e.severity, description=e.description,
                 company=e.company_id.display_name, warehouse=e.batch_id.warehouse_id.display_name,
                 product=e.batch_id.product_id.display_name, uom=e.batch_id.product_uom_id.display_name,
