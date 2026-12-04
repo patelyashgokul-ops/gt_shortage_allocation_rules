@@ -92,6 +92,12 @@ class TestWorkflow(AllocationCase):
         for user in (self.operator, self.manager, self.auditor):
             with self.assertRaises(AccessError): batch.exception_ids.with_user(user).write({'resolved': True})
             with self.assertRaises(AccessError): batch.exception_ids.with_user(user).unlink()
+        submitted = batch._save_simulation(batch.company_id, batch.warehouse_id, batch.product_id)
+        submitted.action_submit()
+        submitted._exception('INVALID_RESERVATION_DATA', 'Reconcile the business condition before approval.')
+        with self.assertRaises(ValidationError): self.wizard(submitted, 'approve').action_confirm()
+        self.assertEqual(submitted.state, 'submitted')
+        self.assertFalse(submitted.event_ids.filtered(lambda e: e.event_type == 'approval'))
 
     def test_approve_freezes_and_digest(self):
         batch = self.proposal()
@@ -108,6 +114,14 @@ class TestWorkflow(AllocationCase):
         with self.assertRaises(ValidationError): wizard.action_confirm()
         self.assertEqual(len(batch.event_ids.filtered(lambda e: e.event_type == 'approval')), 1)
         self.assertFalse(batch.activity_ids)
+        # Trusted test-only corruption proves the digest binds quantities.
+        line = batch.line_ids[0]
+        original = line.approved_qty
+        line.sudo()._review_write({'approved_qty': original - 1})
+        self.assertNotEqual(batch.approval_fingerprint, batch._approval_digest())
+        with self.assertRaises(ValidationError): batch._verify_approval()
+        line.sudo()._review_write({'approved_qty': original})
+        self.assertTrue(batch._verify_approval())
 
     def test_approval_state_matrix(self):
         batch = self.proposal()
@@ -276,6 +290,14 @@ class TestWorkflow(AllocationCase):
         batch.action_check_freshness()
         self.assertEqual(len(batch.event_ids.filtered(lambda e: e.event_type == 'stale_detection')), 1)
         with self.assertRaises(ValidationError): approval.action_confirm()
+        replacement = batch.env[batch._name].browse(batch.action_new_simulation()['res_id'])
+        replacement.action_submit()
+        self.wizard(replacement, 'approve').action_confirm()
+        frozen = (replacement.approval_fingerprint, replacement.approved_at, replacement.line_ids.mapped('approved_qty'))
+        self.stock_fixture(self.warehouse, self.product, -5)
+        replacement.action_check_freshness()
+        self.assertEqual(replacement.state, 'stale')
+        self.assertEqual(frozen, (replacement.approval_fingerprint, replacement.approved_at, replacement.line_ids.mapped('approved_qty')))
 
     def test_stale_material_change_matrix(self):
         # Native source mutations are test fixtures only, rolled back per case.
