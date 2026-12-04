@@ -82,6 +82,8 @@ class AllocationEngine(models.AbstractModel):
         product.check_access('read')
         if not product.active or not product.is_storable or product.tracking or (product.company_id and product.company_id != company):
             raise ValidationError(_('Select an active, untracked inventory product available to this company.'))
+        if product.categ_id.packaging_reserve_method == 'full':
+            raise ValidationError(_('Full-packaging reservation restrictions are unsupported. Use a product category permitting partial packaging reservations.'))
         policy = self._policy(company, warehouse, product)
         locations, all_locations = self._scope(company, warehouse)
         self._routes(product.route_ids | product.categ_id.total_route_ids, warehouse)
@@ -198,6 +200,7 @@ class AllocationEngine(models.AbstractModel):
         payload = dict(company=company.id, warehouse=warehouse.id, product=product.id, algorithm=VERSION,
             policy=[policy.id, policy.revision, policy.strategy, str(policy.effective_start), str(policy.effective_end)],
             product_configuration=[product.is_storable, product.tracking, product.active, product.uom_id.id, product.uom_id.factor, digits,
+                product.categ_id.packaging_reserve_method,
                 sorted(product.route_ids.ids), sorted(product.categ_id.total_route_ids.ids)],
             operation=[warehouse.delivery_steps, warehouse.company_id.id, warehouse.out_type_id.id, warehouse.out_type_id.active,
                 warehouse.out_type_id.code, warehouse.out_type_id.reservation_method,

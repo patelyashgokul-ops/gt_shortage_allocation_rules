@@ -238,6 +238,10 @@ class TestEngine(AllocationCase):
             self.collect()
 
     def test_product_types_and_routes(self):
+        category = self.env['product.category'].create({'name':'Full-packaging restriction','packaging_reserve_method':'full'})
+        self.product.categ_id = category
+        with self.assertRaisesRegex(ValidationError,'Full-packaging'): self.collect()
+        category.packaging_reserve_method = 'partial'
         self.product.tracking = 'lot'
         with self.assertRaises(ValidationError): self.collect()
         self.product.tracking = False
