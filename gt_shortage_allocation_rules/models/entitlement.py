@@ -382,7 +382,11 @@ class Hold(models.Model):
                 difference.append('Native completed quantity differs from attributed delivery.')
             if hold.product_id.uom_id.compare(reserved, authorized) > 0:
                 difference.append('Native reservation exceeds active authorization.')
-            if hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 and not permitted({'done', 'release', 'cancel', 'demand', 'prepare'}, hold.id):
+            new_deficit = (hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 and
+                not permitted({'done', 'release', 'cancel', 'demand', 'prepare'}, hold.id))
+            unresolved_deficit = ('Unexplained native reservation reduction' in (hold.attention or '') and
+                hold.product_id.uom_id.compare(reserved, authorized) < 0)
+            if new_deficit or unresolved_deficit:
                 difference.append('Unexplained native reservation reduction; no stock was restored.')
             if len(hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))) > 1:
                 difference.append('Multiple open moves in one lineage require attribution review.')
