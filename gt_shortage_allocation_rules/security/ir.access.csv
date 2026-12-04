@@ -29,3 +29,14 @@ access_generate_user,generate user,gt.allocation.generate.wizard,group_user,crud
 access_generate_manager,generate manager,gt.allocation.generate.wizard,group_manager,crud,
 access_preview_user,preview user,gt.allocation.preview.line,group_user,crud,
 access_preview_manager,preview manager,gt.allocation.preview.line,group_manager,crud,
+restriction_exception,exception company,gt.allocation.exception,,crud,"[('company_id','in',company_ids)]"
+restriction_exception_source,exception sources,gt.allocation.exception,,r,"[('batch_id','access','read')]"
+access_exception_user,exception user,gt.allocation.exception,group_user,r,
+access_exception_manager,exception manager,gt.allocation.exception,group_manager,r,
+access_exception_auditor,exception auditor,gt.allocation.exception,group_auditor,r,
+access_override_wizard,review override_wizard,gt.allocation.override.wizard,group_manager,crud,
+access_override_line,review override_line,gt.allocation.override.line,group_manager,crud,
+access_approve_wizard,review approve_wizard,gt.allocation.approve.wizard,group_manager,crud,
+access_reject_wizard,review reject_wizard,gt.allocation.reject.wizard,group_manager,crud,
+access_cancel_wizard,review cancel_wizard,gt.allocation.cancel.wizard,group_manager,crud,
+access_cancel_user,cancel own,gt.allocation.cancel.wizard,group_user,crud,
