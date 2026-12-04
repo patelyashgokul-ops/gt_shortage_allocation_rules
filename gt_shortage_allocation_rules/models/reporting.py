@@ -140,8 +140,8 @@ class Reporting(models.AbstractModel):
         tz = pytz.timezone(self.env.user.tz or 'UTC')
         start = tz.localize(datetime.combine(values['date_from'], time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
         end = tz.localize(datetime.combine(values['date_to']+timedelta(days=1), time.min)).astimezone(pytz.UTC).replace(tzinfo=None)
-        dated = ['|'] * 4
-        for field in ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at'):
+        dated = ['|'] * 7
+        for field in ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at', 'rejected_at', 'cancelled_at', 'closed_at'):
             dated += ['&', (field, '>=', start), (field, '<', end)]
         batches = self._complete('gt.allocation.batch', domain + dated)
         result, trend = [], defaultdict(Counter)
@@ -156,7 +156,7 @@ class Reporting(models.AbstractModel):
             if not lines:
                 continue
             activity = {key: bool(batch[key] and start <= batch[key] < end) for key in
-                        ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at')}
+                        ('allocation_timestamp', 'approved_at', 'applied_at', 'submitted_at', 'stale_at', 'rejected_at', 'cancelled_at', 'closed_at')}
             verified = batch.execution_status in ('applied', 'attention', 'closed') and bool(batch.execution_reference)
             for field, label in [('submitted_at', 'submitted'), ('approved_at', 'approved'), ('applied_at', 'applied'), ('stale_at', 'stale')]:
                 if activity[field] and (field != 'applied_at' or verified):
@@ -177,6 +177,9 @@ class Reporting(models.AbstractModel):
                 unapplied_approval=batch.state == 'approved',
                 overridden_lines=len(lines.filtered(lambda line: line.override_reason)),
                 approved_activity=activity['approved_at'],
+                rejected_activity=activity['rejected_at'], closed_activity=activity['closed_at'], stale_activity=activity['stale_at'],
+                proposal_coverage=ratio(sum(lines.mapped('proposed_qty')), sum(lines.mapped('eligible_unmet_demand_snapshot'))),
+                approval_coverage=ratio(sum(lines.mapped('approved_qty')), sum(lines.mapped('eligible_unmet_demand_snapshot'))),
                 approval_hours=(batch.approved_at-batch.submitted_at).total_seconds()/3600 if batch.approved_at and batch.submitted_at else None,
                 execution_hours=(batch.applied_at-batch.approved_at).total_seconds()/3600 if verified and batch.applied_at and batch.approved_at else None))
         return result, [dict(date=day, **counts) for day, counts in sorted(trend.items())]
@@ -342,11 +345,16 @@ class Reporting(models.AbstractModel):
         for group in historic_groups.values():
             group['accuracy'] = ratio(group['applied'], group['execution_approved'])
         workflow = Counter(batches.mapped('state'))
+        approved_count = sum(row['approved_activity'] for row in history)
+        override_count = sum(bool(row['overridden_lines']) and row['approved_activity'] for row in history)
         priority_groups = defaultdict(set)
         for row in customers:
             priority_groups[row['priority']].add(row['customer_id'])
         return dict(company_id=values['company_id'].id, company=values['company_id'].display_name,
             refreshed_at=fields.Datetime.to_string(fields.Datetime.now()), live=live, customers=customers, pending=pending,
+            historical_counts=dict(approved_batches=approved_count, overridden_batches=override_count,
+                override_rate=ratio(override_count, approved_count), rejected_batches=sum(row['rejected_activity'] for row in history),
+                closed_batches=sum(row['closed_activity'] for row in history), stale_batches=sum(row['stale_activity'] for row in history)),
             diagnostics=diagnostics, history=history, trend=trend, historical_groups=list(historic_groups.values()),
             reconciliation=reconciliation,
             workflow=[dict(state=state, label=_(label), count=workflow[state], action=service._action('gt.allocation.batch', batches.filtered(lambda b: b.state == state).ids)) for state, label in STATES], queues=queues,
