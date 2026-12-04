@@ -216,6 +216,7 @@ class AllocationEngine(models.AbstractModel):
         check = self._collect(company, warehouse, product)
         if check['fingerprint'] != result['fingerprint'] or baseline != self._committed_versions(company, warehouse, product):
             raise ValidationError(_('Simulation inputs changed; calculate again.'))
+        check['committed_guard'] = baseline
         return check
 
     def _committed_versions(self, company, warehouse, product):
@@ -252,8 +253,11 @@ class AllocationEngine(models.AbstractModel):
         versions = []
         with self.env.registry.cursor() as cr:
             for table, domain in selections:
-                cr.execute(SQL('SELECT id, xmin::text FROM %s WHERE %s ORDER BY id', SQL.identifier(table), domain))
-                versions.append((table, cr.fetchall()))
+                cr.execute(SQL('SELECT id, xmin::text FROM %s WHERE %s ORDER BY id LIMIT 20001', SQL.identifier(table), domain))
+                rows = cr.fetchall()
+                if len(rows) > 20000:
+                    raise ValidationError(_('Source version scope exceeds 20,000 records; narrow or archive historical demand.'))
+                versions.append((table, rows))
         return fingerprint(versions)
 
     def _is_current(self, batch):

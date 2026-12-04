@@ -2,6 +2,8 @@
 import json
 import logging
 import time
+from decimal import Decimal
+from odoo import sql_db
 from odoo.tests.common import tagged
 from odoo.exceptions import AccessError, ValidationError
 from .common import AllocationCase
@@ -248,11 +250,12 @@ class TestEngine(AllocationCase):
         order = self.env['sale.order'].create({'partner_id':self.customer.id,'warehouse_id':self.warehouse.id,
             'order_line':[(0,0,{'product_id':self.product.id,'product_uom_id':dozen.id,'product_uom_qty':2})]})
         order.action_confirm()
+        self.delivery_moves(order).write({'uom_id':dozen.id,'product_uom_qty':2})
         self.stock_fixture(self.warehouse,self.product,10.25)
         result = self.collect()
         self.assertEqual(result['outstanding'],24)
         # Dozen quantities must be representable at the native 0.01 precision.
-        self.assertEqual(result['allocated'],10.20)
+        self.assertEqual(result['allocated'],Decimal('10.20'))
         self.assertAlmostEqual(float(result['precision_residual']),.05)
 
     def test_fingerprint_policy_quota_precision_scope(self):
@@ -264,7 +267,8 @@ class TestEngine(AllocationCase):
         draft.action_enable()
         updated = self.collect()['fingerprint']
         self.assertNotEqual(original,updated)
-        self.env['decimal.precision'].search([('name','=','Product Unit')]).digits = 2
+        precision = self.env['decimal.precision'].search([('name','=','Product Unit')])
+        precision.digits += 1
         changed = self.collect()['fingerprint']
         self.assertNotEqual(updated,changed)
         self.env['stock.location'].create({'name':'New scope bin','company_id':self.env.company.id,'location_id':self.warehouse.lot_stock_id.id})
@@ -323,16 +327,16 @@ class TestEngine(AllocationCase):
         self.env['stock.quant']._update_available_quantity(self.product,child,1000)
         moves[:20]._action_assign(force_qty=5)
         self.env.flush_all()
-        queries = self.cr.sql_log_count
+        queries = sql_db.sql_counter
         start = time.perf_counter()
         result = self.collect()
         calculation = time.perf_counter()-start
-        calculation_queries = self.cr.sql_log_count-queries
-        queries = self.cr.sql_log_count
+        calculation_queries = sql_db.sql_counter-queries
+        queries = sql_db.sql_counter
         start = time.perf_counter()
         batch = self.save()
         persistence = time.perf_counter()-start
-        persistence_queries = self.cr.sql_log_count-queries
+        persistence_queries = sql_db.sql_counter-queries
         self.assertEqual(len(batch.line_ids),500)
         self.assertEqual(len(result['customers']),100)
         _logger.info('PHASE2_PERFORMANCE %s',json.dumps(dict(customers=100,orders=200,moves=500,locations=2,

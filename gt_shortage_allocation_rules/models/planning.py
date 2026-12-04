@@ -124,6 +124,8 @@ class Batch(models.Model):
             self.env['gt.allocation.event']._record_event(batch, 'simulation', 'draft', 'simulated', reason='Read-only shortage simulation saved.')
             if abs(sum(batch.line_ids.mapped('proposed_qty')) - float(result['allocated'])) > 1e-8:
                 raise ValidationError('Simulation lines do not reconcile with the batch.')
+            if result['committed_guard'] != engine._committed_versions(company, warehouse, product):
+                raise ValidationError('Simulation inputs changed while saving; calculate again.')
             return batch
 
 
