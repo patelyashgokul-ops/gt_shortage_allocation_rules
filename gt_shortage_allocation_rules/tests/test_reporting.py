@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import time
+from unittest.mock import patch
 from pathlib import Path
 
 from odoo.tests.common import tagged
@@ -12,6 +13,7 @@ from .common import AllocationCase
 from .test_operations import TestOperations
 from .test_stock_execution import TestStockExecution
 from ..models.reporting import csv_cell, ratio
+from ..models import reporting as reporting_module
 
 
 @tagged('post_install', '-at_install')
@@ -203,6 +205,22 @@ class TestReporting(AllocationCase):
         self.assertEqual(csv_cell(-10), -10)
         self.assertEqual(csv_cell('\n@SUM(1)'), "'\n@SUM(1)")
         self.assertIn('客户', result['content'])
+
+    def test_reporting_csv_empty_and_size_boundaries(self):
+        self.proposal()
+        service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        empty_customer = self.make_customer('Authorized customer without demand')
+        empty = service.export_csv('customers', {'product_id': self.product.id, 'customer_id': empty_customer.id})
+        self.assertEqual(empty['rows'], 0)
+        self.assertEqual(len(list(csv.reader(io.StringIO(empty['content'].lstrip('\ufeff'))))), 1)
+        real_data = self.report()
+        before = self.native()
+        # Exercise the oversized download branch against real authorized rows,
+        # lowering only the test cap rather than creating 5,001 stock moves.
+        with patch.object(type(service), 'dashboard', return_value=real_data), patch.object(reporting_module, 'LIMIT', 1):
+            with self.assertRaises(ValidationError):
+                service.export_csv('customers', {'product_id': self.product.id})
+        self.assertEqual(before, self.native())
 
     def test_reporting_nonmutation(self):
         batch = self.approved()
