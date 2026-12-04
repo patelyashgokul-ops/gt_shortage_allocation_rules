@@ -11,6 +11,8 @@ class TestFoundation(AllocationCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # Fixture administrator explicitly holds the allocation manager role.
+        cls.env.user.write({'group_ids': [(4, cls.env.ref('gt_shortage_allocation_rules.group_manager').id)]})
         cls.product = cls.env['product.product'].create({'name': 'Allocation Test Product', 'is_storable': True, 'tracking': False})
         cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.env.company.id)], limit=1)
         cls.warehouse.out_type_id.reservation_method = 'manual'
@@ -122,7 +124,7 @@ class TestFoundation(AllocationCase):
         self.assertEqual(batch.requested_by, user)
         with self.assertRaises(AccessError): batch.write({'approved_by': user.id})
         with self.assertRaises(AccessError): batch.write({'applied_by': user.id})
-        with self.assertRaises(AccessError): self.policy().with_user(user).action_enable()
+        with self.assertRaises(AccessError): batch.policy_id.with_user(user).action_enable()
 
     def test_child_priority(self):
         priority = self.make_priority(self.env.company)
