@@ -44,7 +44,9 @@ class Move(models.Model):
             move.gt_allocation_protected = hold._protected_remaining() if hold else 0
             move.gt_allocation_authorized = hold._authorization() if hold else 0
             move.gt_allocation_pending = max(0, hold._outstanding()-hold._reserved()) if hold else 0
-            move.gt_allocation_reason = (hold.attention or 'Additional reservation and delivery require active allocation coverage.') if hold else False
+            move.gt_allocation_reason = (hold.attention or (
+                'Restore the supported warehouse and product configuration before reserving or delivering.'
+                if not hold.scope_id._configuration_ok() else 'Additional reservation and delivery require active allocation coverage.')) if hold else False
 
     @api.model
     def default_get(self, names):
@@ -404,6 +406,9 @@ class Quant(models.Model):
                 except ValidationError as exc:
                     for hold in holds.filtered(lambda h: h.attention != str(exc)):
                         hold._set({'attention': str(exc)})
+                    for batch in holds.entitlement_ids.batch_id.filtered(lambda b: b.state == 'applied'):
+                        batch._workflow_write({'execution_status': 'attention'})
+                        batch._exception('RESERVATION_DRIFT', str(exc))
                     scope._audit('reservation_discrepancy', str(exc), new={'native_quant_ids': self.ids})
         return result
 

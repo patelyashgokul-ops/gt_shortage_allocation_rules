@@ -1,7 +1,11 @@
 # Copyright 2026 Golok Technology
-from odoo.tests.common import tagged
+from odoo.tests.common import tagged, new_test_user
+from odoo import sql_db
 from odoo.exceptions import AccessError, ValidationError
 from unittest.mock import patch
+import json
+import logging
+import time
 from . import test_stock_execution
 from .common import AllocationCase
 
@@ -246,3 +250,338 @@ class TestOperations(AllocationCase):
         self.assertFalse(batch.entitlement_ids)
         self.assertFalse(batch.actual_reserved_quantity)
         self.assertFalse(batch.event_ids.filtered(lambda e: e.event_type == 'allocation_execution'))
+
+    def test_operations_warehouse_only_user_partial_delivery(self):
+        batch, move = self.single()
+        self.apply(batch)
+        warehouse_user = new_test_user(self.env, login='warehouse_only_allocation', groups='stock.group_stock_user')
+        self.assertFalse(warehouse_user.has_group('gt_shortage_allocation_rules.group_user'))
+        self.deliver(move.with_user(warehouse_user), 40)
+        child = batch.entitlement_ids.hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        child.with_user(warehouse_user)._action_assign()
+        self.assertEqual(child.quantity, 20)
+        event = batch.event_ids.filtered(lambda e: e.event_type == 'entitlement_consumption')
+        self.assertEqual(event.actor_id, warehouse_user)
+
+    def test_operations_auditor_cannot_mutate_managed_stock(self):
+        batch, move = self.single()
+        self.apply(batch)
+        for action in (lambda: batch.with_user(self.auditor).action_reconcile(),
+                       lambda: batch.with_user(self.auditor).action_close(),
+                       lambda: batch.with_user(self.auditor).action_controlled_release(),
+                       lambda: batch.with_user(self.auditor).action_normal_release(),
+                       lambda: move.with_user(self.auditor)._action_assign()):
+            with self.assertRaises(AccessError): action()
+
+    def test_operations_completed_line_create_and_rewrite_denied(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.deliver(move, 60)
+        before = self.native()
+        with self.assertRaises(ValidationError):
+            self.env['stock.move.line'].create(dict(move_id=move.id, product_id=self.product.id, uom_id=self.product.uom_id.id,
+                quantity=10, location_id=move.location_id.id, location_dest_id=move.location_dest_id.id, picking_id=move.picking_id.id))
+        with self.assertRaises(ValidationError): move.move_line_ids.write({'quantity': 10})
+        with self.assertRaises((AccessError, ValidationError)): move.write({'state': 'draft'})
+        self.assertEqual(before, self.native())
+
+    def test_operations_unattributed_picking_line_denied(self):
+        batch, move = self.single()
+        self.apply(batch)
+        before = self.native()
+        with self.assertRaises(ValidationError):
+            self.env['stock.move.line'].create(dict(picking_id=move.picking_id.id, product_id=self.product.id,
+                uom_id=self.product.uom_id.id, quantity=10, location_id=move.location_id.id, location_dest_id=move.location_dest_id.id))
+        self.assertEqual(before, self.native())
+
+    def test_operations_move_line_reassignment_denied(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.stock_fixture(self.warehouse, self.product, 10)
+        internal = self.env['stock.move'].create(dict(product_id=self.product.id, product_uom_qty=10, uom_id=self.product.uom_id.id,
+            company_id=self.env.company.id, location_id=move.location_id.id, location_dest_id=self.warehouse.wh_output_stock_loc_id.id))
+        internal._action_confirm()
+        internal._action_assign()
+        self.assertEqual(internal.quantity, 10)
+        with self.assertRaises(AccessError): internal.move_line_ids.write({'move_id': move.id})
+        self.assertEqual(internal.quantity, 10)
+        self.assertEqual(move.quantity, 60)
+
+    def test_operations_native_return_does_not_refund_grant(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.deliver(move, 60)
+        result = move.picking_id.action_return()
+        returned = self.env['stock.picking'].browse(result['res_id'])
+        returned.action_return_all()
+        returned.move_ids.write({'quantity': 60, 'picked': True})
+        returned.with_context(skip_backorder=True).button_validate()
+        self.assertEqual(returned.state, 'done')
+        self.assertEqual(batch.entitlement_ids.consumed_qty, 60)
+        self.assertEqual(batch.entitlement_ids.remaining_qty, 0)
+        child = batch.entitlement_ids.hold_id.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        child._action_assign()
+        self.assertEqual(child.quantity, 0)
+
+    def test_operations_repeated_partial_deliveries(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.deliver(move, 40)
+        hold = batch.entitlement_ids.hold_id
+        child = hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        child._action_assign()
+        self.deliver(child, 10)
+        remaining = hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        remaining._action_assign()
+        self.assertEqual(remaining.quantity, 10)
+        self.assertEqual(remaining.product_uom_qty, 50)
+        self.assertEqual(batch.entitlement_ids.consumed_qty, 50)
+        self.assertEqual(batch.entitlement_ids.remaining_qty, 10)
+        self.assertEqual(len(batch.entitlement_ids), 1)
+
+    def test_operations_repeated_allocation_cycles(self):
+        self.stock_fixture(self.warehouse, self.product, 40)
+        order = self.make_sale(self.warehouse, self.customer, self.product, 100)
+        move = self.delivery_moves(order)
+        def cycle():
+            batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+            batch.action_submit()
+            self.wizard(batch, 'approve').action_confirm()
+            self.apply(batch)
+            return batch
+        first = cycle()
+        self.stock_fixture(self.warehouse, self.product, 30)
+        second = cycle()
+        self.assertEqual(first.actual_reserved_quantity, 40)
+        self.assertEqual(second.actual_reserved_quantity, 30)
+        self.assertEqual(second.line_ids.existing_reservation_snapshot, 40)
+        self.assertEqual(move.quantity, 70)
+        self.assertEqual(move.gt_allocation_hold_id.protected_qty, 0)
+        self.assertEqual(len(move.gt_allocation_hold_id.entitlement_ids), 2)
+
+    def test_operations_unsupported_manual_split_merge(self):
+        batch, move = self.single()
+        self.apply(batch)
+        with self.assertRaises(ValidationError): move._split(20)
+        with self.assertRaises(ValidationError): move._merge_moves()
+        self.assertEqual(move.quantity, 60)
+
+    def test_operations_drift_detection_and_retirement(self):
+        batch, move = self.single()
+        self.apply(batch)
+        line = move.move_line_ids
+        self.env.flush_all()
+        # Emulate an external maintenance discrepancy, not an allowed RPC path.
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=40, quantity_product_uom=40 WHERE id=%s', [line.id])
+        self.env.cr.execute('UPDATE stock_move SET quantity=40 WHERE id=%s', [move.id])
+        self.env.cr.execute('UPDATE stock_quant SET reserved_quantity=40 WHERE product_id=%s AND location_id=%s', [self.product.id, move.location_id.id])
+        self.env.invalidate_all()
+        batch.action_reconcile()
+        self.assertTrue(batch.entitlement_ids.hold_id.attention)
+        self.assertEqual(batch.current_managed_reserved, 40)
+        self.assertEqual(batch.actual_reserved_quantity, 60)
+        with self.assertRaises(ValidationError): move._action_assign()
+        release = self.wizard(batch, 'controlled_release')
+        release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=20, retire_missing=True,
+                           reason='Manager retires missing reservation authority after native maintenance review.'))
+        release.action_confirm()
+        self.assertEqual(move.quantity, 40)
+        self.assertEqual(batch.entitlement_ids.released_qty, 20)
+        self.assertFalse(batch.entitlement_ids.hold_id.attention)
+
+    def test_operations_native_physical_drift_release_resolution(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.stock_fixture(self.warehouse, self.product, -5)
+        self.assertEqual(batch.execution_status, 'attention')
+        with self.assertRaises(ValidationError): self.deliver(move, 60)
+        release = self.wizard(batch, 'controlled_release')
+        release.write(dict(entitlement_id=batch.entitlement_ids.id, quantity=5,
+            reason='Release excess reservation after verified inventory correction.'))
+        release.action_confirm()
+        self.assertEqual(move.quantity, 55)
+        self.assertEqual(batch.actual_reserved_quantity, 60)
+        batch.action_reconcile()
+        self.assertFalse(batch.entitlement_ids.hold_id.attention)
+
+    def test_operations_policy_retirement_and_expiration_keep_hold(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.policy.action_retire()
+        self.stock_fixture(self.warehouse, self.product, 50)
+        move._action_assign()
+        self.assertEqual(move.quantity, 60)
+        self.assertEqual(move.gt_allocation_hold_id.scope_id.state, 'active')
+        with self.assertRaises(ValidationError):
+            batch.managed_scope_id.action_retire('Review unresolved managed demand before retiring the scope.')
+
+    def test_operations_closure_unresolved_and_remaining_rights_blocked(self):
+        batch, move = self.single()
+        self.apply(batch)
+        wizard = self.wizard(batch, 'close')
+        wizard.reason = 'Attempt closure before the remaining allocation has been resolved.'
+        result = wizard.action_confirm()
+        self.assertEqual(result['params']['type'], 'warning')
+        self.assertEqual(batch.state, 'applied')
+        self.assertEqual(move.quantity, 60)
+
+    def test_operations_normal_stock_stale_and_failure_rollback(self):
+        batch, move = self.single()
+        self.apply(batch)
+        self.stock_fixture(self.warehouse, self.product, 40)
+        wizard = self.wizard(batch, 'normal_release')
+        self.stock_fixture(self.warehouse, self.product, -5)
+        result = wizard.action_confirm()
+        self.assertEqual(result['params']['type'], 'warning')
+        self.assertEqual(move.quantity, 60)
+        self.stock_fixture(self.warehouse, self.product, 5)
+        wizard = self.wizard(batch, 'normal_release')
+        with patch.object(type(move), '_update_reserved_quantity', side_effect=ValidationError('Native reservation failure')):
+            result = wizard.action_confirm()
+        self.assertEqual(result['params']['type'], 'warning')
+        self.assertEqual(move.quantity, 60)
+        self.assertFalse(batch.search([('operation_kind', '=', 'normal'), ('product_id', '=', self.product.id)]))
+
+    def test_operations_grant_and_audit_failure_atomic(self):
+        batch = self.approved()
+        before = self.native()
+        grant_type = type(batch.env['gt.allocation.entitlement'])
+        with patch.object(grant_type, '_grant', side_effect=ValidationError('Injected grant persistence failure')):
+            self.apply(batch)
+        self.assertEqual(self.native(), before)
+        self.assertEqual(batch.state, 'approved')
+        original = type(batch)._event
+        def event(record, kind, *args, **kwargs):
+            if kind == 'allocation_execution': raise ValidationError('Injected successful audit failure')
+            return original(record, kind, *args, **kwargs)
+        with patch.object(type(batch), '_event', event):
+            self.apply(batch)
+        self.assertEqual(self.native(), before)
+        self.assertFalse(batch.entitlement_ids)
+        self.assertFalse(batch.execution_reference)
+        self.assertFalse(batch.applied_by)
+        self.assertFalse(batch.applied_at)
+        self.apply(batch)
+        self.assertEqual(batch.state, 'applied')
+        self.assertEqual(len(batch.entitlement_ids), 2)
+
+    def test_operations_actual_shortfall_excess_and_false_return(self):
+        batch, move = self.single()
+        before = self.native()
+        original = type(move)._update_reserved_quantity
+        for mode in ('short', 'excess', 'false'):
+            def reserve(record, need, *args, **kwargs):
+                if mode == 'false': return need
+                if mode == 'short': return original(record, need-1, *args, **kwargs)
+                return original(record, need, *args, **kwargs)+1
+            with patch.object(type(move), '_update_reserved_quantity', reserve): self.apply(batch)
+            self.assertEqual(self.native(), before)
+            self.assertEqual(batch.state, 'approved')
+            self.assertFalse(batch.entitlement_ids)
+
+    def test_operations_company_and_identity_transfer_denied(self):
+        batch, move = self.single()
+        self.apply(batch)
+        other = self.make_company('Operational foreign company')
+        with self.assertRaises(AccessError): batch.with_context(allowed_company_ids=[other.id]).action_reconcile()
+        with self.assertRaises(ValidationError): move.write({'company_id': other.id})
+        with self.assertRaises(ValidationError): move.sale_line_id.order_id.write({'partner_id': self.other.id})
+        with self.assertRaises(ValidationError): move.sale_line_id.write({'product_id': self.make_product('Unrelated identity').id})
+
+    def test_operations_mixed_owned_stock_excluded(self):
+        self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, 100, owner_id=self.other)
+        batch, move = self.single()
+        self.apply(batch)
+        owned = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('owner_id', '=', self.other.id)])
+        self.assertEqual(sum(owned.mapped('reserved_quantity')), 0)
+        self.assertEqual(move.quantity, 60)
+
+    def test_operations_removal_strategy_lifo(self):
+        category = self.product.categ_id.copy({'name': 'Verified LIFO category'})
+        removal = self.env[category._fields['removal_strategy_id'].comodel_name].search([('method', '=', 'lifo')], limit=1)
+        self.assertTrue(removal)
+        category.removal_strategy_id = removal
+        self.product.categ_id = category
+        child = self.env['stock.location'].create(dict(name='LIFO bin', location_id=self.warehouse.lot_stock_id.id, company_id=self.env.company.id))
+        self.stock_fixture(self.warehouse, self.product, 40)
+        self.env['stock.quant']._update_available_quantity(self.product, child, 40)
+        self.make_sale(self.warehouse, self.customer, self.product, 100)
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        batch.action_submit()
+        review = self.wizard(batch, 'override')
+        review.reason = 'Use a smaller exact allocation to verify the native removal order.'
+        review.line_ids.new_qty = 40
+        review.action_confirm()
+        approval = self.wizard(batch, 'approve')
+        approval.acknowledge_unused = True
+        approval.action_confirm()
+        self.apply(batch)
+        self.assertEqual(batch.line_ids.stock_move_id.move_line_ids.location_id, child)
+
+    def test_operations_distributor_end_to_end(self):
+        self.product.name = 'Industrial Electrical Component'
+        self.stock_fixture(self.warehouse, self.product, 700)
+        desired = {}
+        moves = self.env['stock.move']
+        for name, demand, baseline, grant in [('Dealer A',400,50,250), ('Dealer B',300,20,180), ('Dealer C',200,20,120), ('Dealer D',100,10,50)]:
+            customer = self.make_customer(name)
+            priority = self.make_priority(self.env.company, name.upper().replace(' ', '_'))
+            self.assign_priority(customer, priority)
+            move = self.delivery_moves(self.make_sale(self.warehouse, customer, self.product, demand))
+            move._update_reserved_quantity(baseline, move.location_id, strict=False)
+            desired[move.id] = grant
+            moves |= move
+        batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        self.assertEqual((batch.outstanding_demand_snapshot, batch.eligible_unmet_demand_snapshot,
+                          batch.eligible_available_quantity_snapshot, batch.shortage_quantity), (1000,900,600,300))
+        batch.action_submit()
+        review = self.wizard(batch, 'override')
+        review.reason = 'Distributor manager confirms customer commitments for this physical shortage.'
+        for line in review.line_ids: line.new_qty = desired[line.line_id.stock_move_id.id]
+        review.action_confirm()
+        self.wizard(batch, 'approve').action_confirm()
+        self.apply(batch)
+        self.assertEqual(batch.actual_reserved_quantity, 600)
+        self.assertEqual(sum(moves.mapped('quantity')), 700)
+        moves._action_assign()
+        self.assertEqual(sum(moves.mapped('quantity')), 700)
+        first = moves.sorted('id')[0]
+        with self.assertRaises(ValidationError): first.write({'quantity': 350})
+        self.deliver(first, 150)
+        child = first.gt_allocation_hold_id.move_ids.filtered(lambda m: m.state not in ('done','cancel'))
+        self.assertEqual(child.product_uom_qty, 250)
+        child._action_assign()
+        self.assertEqual(child.quantity, 150)
+        vendor = self.env.ref('stock.stock_location_suppliers')
+        receipt = self.env['stock.picking'].create(dict(company_id=self.env.company.id, picking_type_id=self.warehouse.in_type_id.id,
+            location_id=vendor.id, location_dest_id=self.warehouse.lot_stock_id.id))
+        incoming = self.env['stock.move'].create(dict(company_id=self.env.company.id, picking_id=receipt.id,
+            product_id=self.product.id, uom_id=self.product.uom_id.id, product_uom_qty=300,
+            location_id=vendor.id, location_dest_id=self.warehouse.lot_stock_id.id))
+        incoming._action_confirm()
+        incoming.write({'quantity': 300, 'picked': True})
+        receipt.with_context(skip_backorder=True).button_validate()
+        self.assertEqual(receipt.state, 'done')
+        normal_action = self.wizard(batch, 'normal_release').action_confirm()
+        normal = batch.env['gt.allocation.batch'].browse(normal_action['res_id'])
+        self.assertEqual(normal.actual_reserved_quantity, 300)
+        self.assertEqual(normal.operation_kind, 'normal')
+        batch.action_reconcile()
+        self.assertEqual(batch.actual_reserved_quantity, 600)
+        self.assertEqual(batch.delivered_quantity, 100)
+        self.assertEqual(batch.remaining_authorized_quantity, 500)
+        for move in batch.entitlement_ids.hold_id.move_ids.filtered(lambda m: m.state not in ('done','cancel')):
+            self.deliver(move, move.product_uom_qty)
+        close = self.wizard(batch, 'close')
+        close.reason = 'The distributor allocation is fully consumed and native delivery evidence reconciles.'
+        close.action_confirm()
+        self.assertEqual(batch.state, 'closed')
+        self.assertEqual(batch.delivered_quantity, 600)
+        self.assertTrue(batch.event_ids.filtered(lambda e: e.event_type == 'backorder_transfer'))
+        foreign = self.make_company('Distributor isolated company')
+        with self.assertRaises(AccessError): batch.with_context(allowed_company_ids=[foreign.id]).read(['execution_evidence'])
+        logging.getLogger(__name__).info('PHASE4_END_TO_END %s', json.dumps(dict(steps=20, status='passed', physical_initial=700,
+            protected_initial=100, unmet_initial=900, shortage=300, actual_applied=600,
+            initial_total_native_reserved=700, partial_delivery=150, remaining_original_grant=150,
+            received_native=300, normal_release_native=300, delivered_attributed_original=600,
+            historical_applied_immutable=True, original_batch_closed=True, company_isolation=True)))
