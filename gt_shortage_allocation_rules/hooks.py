@@ -1,6 +1,20 @@
 # Copyright 2026 Golok Technology
 def post_init_hook(env):
     seed_companies(env, env['res.company'].search([]))
+    for policy in env['gt.allocation.policy'].search([('status', '=', 'enabled'), ('active', '=', True)]):
+        env['gt.allocation.scope']._bootstrap(policy, system=True)
+
+
+def uninstall_hook(env):
+    # Remove only this addon's coordination objects; never adjust inventory.
+    env.cr.execute('''
+        DROP FUNCTION IF EXISTS gt051_inventory_fence() CASCADE;
+        DROP FUNCTION IF EXISTS gt051_header_fence() CASCADE;
+        DROP FUNCTION IF EXISTS gt051_configuration_fence() CASCADE;
+        DROP FUNCTION IF EXISTS gt051_touch_stock(integer,integer,integer) CASCADE;
+        DROP TABLE IF EXISTS gt051_stock_fence;
+        DROP TABLE IF EXISTS gt051_config_epoch;
+    ''')
 
 
 def seed_companies(env, companies):
