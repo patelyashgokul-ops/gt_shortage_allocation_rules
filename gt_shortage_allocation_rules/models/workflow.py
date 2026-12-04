@@ -208,11 +208,11 @@ class Workflow(models.Model):
             self._close_review()
         self._notice('Allocation %s. %s' % (state, reason or 'Approval does not reserve stock.'))
 
-    def _exception(self, code, description, severity='blocking'):
+    def _exception(self, code, description, severity='blocking', expected=None, actual=None, move=None):
         model = self.env['gt.allocation.exception']
         existing = model.search([('batch_id', '=', self.id), ('code', '=', code), ('resolved', '=', False)], limit=1)
         if not existing:
-            model._detect(self, code, description, severity)
+            model._detect(self, code, description, severity, expected=expected, actual=actual, move=move)
             self._event('exception_detection', self.state, description, new={'code': code, 'severity': severity})
 
     def _mark_stale(self, reason, code='SOURCE_CHANGED'):
@@ -498,10 +498,12 @@ class ExceptionRecord(models.Model):
     def unlink(self):
         raise AccessError('Exception history cannot be deleted.')
 
-    def _detect(self, batch, code, description, severity):
+    def _detect(self, batch, code, description, severity, expected=None, actual=None, move=None):
         return super(ExceptionRecord, self.sudo()).create(dict(batch_id=batch.id, code=code, description=description,
-            severity=severity, detected_at=fields.Datetime.now(), expected_quantity=batch.approved_allocation_quantity,
-            actual_quantity=batch.actual_reserved_quantity if batch.state in ('applied', 'closed') else 0,
+            severity=severity, detected_at=fields.Datetime.now(),
+            expected_quantity=batch.approved_allocation_quantity if expected is None else expected,
+            actual_quantity=(batch.actual_reserved_quantity if batch.state in ('applied', 'closed') else 0) if actual is None else actual,
+            stock_move_id=move.id if move else False,
             corrective_action='Review the affected native demand and reservation evidence. Reconcile drift or correct the source; material changes require a new simulation and manager approval.'))
 
     def _resolve(self, notes):

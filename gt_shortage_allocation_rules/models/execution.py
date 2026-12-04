@@ -215,7 +215,9 @@ class Batch(models.Model):
             for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in ('RESERVATION_DRIFT', 'ENTITLEMENT_INCONSISTENCY')):
                 exception._resolve('Native stock and authorization balances reconcile.')
         else:
-            self._exception('RESERVATION_DRIFT', 'Native reservation or delivery attribution differs. Review affected managed demand and retire missing authorization or correct inventory through a native operation.')
+            self._exception('RESERVATION_DRIFT', 'Native reservation or delivery attribution differs. Review affected managed demand and retire missing authorization or correct inventory through a native operation.',
+                expected=sum(h._authorization() for h in holds), actual=sum(h._reserved() for h in holds),
+                move=holds[:1].root_move_id if len(holds) == 1 else None)
         if self.state == 'applied':
             self._workflow_write({'execution_status': 'applied' if valid else 'attention'})
         return self._notification('Allocation reconciled.' if valid else 'Reconciliation requires manager attention.', not valid)

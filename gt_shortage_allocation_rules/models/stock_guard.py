@@ -420,7 +420,10 @@ class Quant(models.Model):
                         hold._set({'attention': str(exc)})
                     for batch in holds.entitlement_ids.batch_id.filtered(lambda b: b.state == 'applied'):
                         batch._workflow_write({'execution_status': 'attention'})
-                        batch._exception('RESERVATION_DRIFT', str(exc))
+                        batch_holds = batch.entitlement_ids.hold_id
+                        batch._exception('RESERVATION_DRIFT', str(exc),
+                            expected=sum(h._authorization() for h in batch_holds), actual=sum(h._reserved() for h in batch_holds),
+                            move=batch_holds[:1].root_move_id if len(batch_holds) == 1 else None)
                     scope._audit('reservation_discrepancy', str(exc), new={'native_quant_ids': self.ids})
         return result
 
