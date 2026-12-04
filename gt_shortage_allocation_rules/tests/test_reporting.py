@@ -318,9 +318,15 @@ class TestReporting(AllocationCase):
         metrics = dict(customers=100, orders=202, moves=len(moves | applied.entitlement_ids.hold_id.move_ids),
             protected_moves=20, warehouses=2, products=2, uoms=['units', 'kilograms'], applied_cycles=2, backorders=1, drift_cases=1)
         service = self.env['gt.allocation.reporting'].with_user(self.manager)
+        all_values = service._filters({'category_id': category.id})
+        customer_values = service._filters({'product_id': self.product.id, 'customer_id': customers[0].id})
         for name, operation in [('dashboard_initial', lambda: service.dashboard({'category_id': category.id})),
                                 ('dashboard_refresh', lambda: service.dashboard({'category_id': category.id})),
                                 ('customer_filter', lambda: service.dashboard({'product_id': self.product.id, 'customer_id': customers[0].id})),
+                                ('shortage_report_query', lambda: service._live(all_values)),
+                                ('customer_report_query', lambda: service._live(customer_values)),
+                                ('historical_report_query', lambda: service._history(all_values)),
+                                ('reconciliation_report_query', lambda: service._reconciliation(service._complete('gt.allocation.batch', service._domain(all_values)), all_values)),
                                 ('csv', lambda: service.export_csv('customers', {'product_id': self.product.id}))]:
             self.env.flush_all()
             queries = sql_db.sql_counter
