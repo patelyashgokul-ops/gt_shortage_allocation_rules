@@ -1,0 +1,190 @@
+# Copyright 2026 Golok Technology
+import math
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+
+class Priority(models.Model):
+    _name = 'gt.allocation.priority'
+    _description = 'Customer Allocation Priority'
+    _order = 'sequence, code, id'
+    _check_company_auto = True
+
+    name = fields.Char(required=True)
+    code = fields.Char(required=True)
+    company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company)
+    sequence = fields.Integer(default=10, required=True)
+    active = fields.Boolean(default=True)
+    description = fields.Text()
+    _code_unique = models.Constraint('UNIQUE(company_id, code)', 'Priority code must be unique per company.')
+
+    @api.constrains('sequence', 'code', 'name')
+    def _validate_values(self):
+        for rec in self:
+            if rec.sequence < 0 or not rec.code.strip() or rec.code != rec.code.strip().upper() or not rec.name.strip():
+                raise ValidationError('Use a nonnegative sequence, a name and an uppercase code without surrounding spaces.')
+
+    def unlink(self):
+        raise AccessError('Archive priorities to preserve customer and allocation history.')
+
+
+class Partner(models.Model):
+    _inherit = 'res.partner'
+
+    allocation_priority_id = fields.Many2one(
+        'gt.allocation.priority', company_dependent=True, check_company=True,
+        groups='gt_shortage_allocation_rules.group_manager', ondelete='restrict')
+
+    @api.constrains('allocation_priority_id', 'parent_id')
+    def _validate_allocation_priority(self):
+        for rec in self:
+            if rec.allocation_priority_id and (rec != rec.commercial_partner_id or rec.allocation_priority_id.company_id != self.env.company):
+                raise ValidationError('Assign priorities on the commercial customer in the active company.')
+
+    def _allocation_priority(self):
+        self.ensure_one()
+        return self.commercial_partner_id.allocation_priority_id
+
+
+class Policy(models.Model):
+    _name = 'gt.allocation.policy'
+    _description = 'Allocation Policy Revision'
+    _order = 'code, revision desc, id'
+    _check_company_auto = True
+
+    name = fields.Char(required=True)
+    code = fields.Char(required=True)
+    company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company)
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, ondelete='restrict')
+    product_id = fields.Many2one('product.product', required=True, check_company=True, ondelete='restrict')
+    strategy = fields.Selection([('priority', 'Priority'), ('quota', 'Quota'), ('proportional', 'Proportional')], required=True, default='priority')
+    active = fields.Boolean(default=True)
+    effective_start = fields.Date(required=True, default=fields.Date.context_today)
+    effective_end = fields.Date()
+    quota_ids = fields.One2many('gt.allocation.quota', 'policy_id', copy=True)
+    description = fields.Text()
+    revision = fields.Integer(default=1, required=True, copy=False)
+    status = fields.Selection([('draft', 'Draft'), ('enabled', 'Enabled'), ('retired', 'Retired')], default='draft', required=True, copy=False)
+    _revision_unique = models.Constraint('UNIQUE(company_id, code, revision)', 'Policy revision already exists.')
+
+    def _lock_scope(self):
+        # Configuration-only serialization; never updates stock tables.
+        for company in self.company_id.sorted('id'):
+            self.env.cr.execute('SELECT id FROM res_company WHERE id = %s FOR UPDATE', [company.id])
+
+    @api.constrains('warehouse_id', 'company_id', 'product_id', 'effective_start', 'effective_end', 'status', 'active', 'revision')
+    def _validate_policy(self):
+        self._lock_scope()
+        for rec in self:
+            if rec.revision < 1 or (rec.effective_end and rec.effective_end < rec.effective_start):
+                raise ValidationError('Invalid revision or effective date range.')
+            if rec.warehouse_id.company_id != rec.company_id:
+                raise ValidationError('Warehouse must belong to the policy company.')
+            if not rec.product_id.is_storable or rec.product_id.tracking != 'none':
+                raise ValidationError('Only untracked inventory products are supported.')
+            if rec.status == 'enabled':
+                wh = rec.warehouse_id
+                if wh.delivery_steps != 'ship_only' or wh.out_type_id.reservation_method != 'manual' or wh.out_type_id.default_location_src_id != wh.lot_stock_id:
+                    raise ValidationError('Configure one-step outgoing deliveries with manual reservation and the warehouse stock source before enabling.')
+                if rec.active:
+                    domain = [('id', '!=', rec.id), ('active', '=', True), ('status', '=', 'enabled'), ('company_id', '=', rec.company_id.id), ('warehouse_id', '=', wh.id), ('product_id', '=', rec.product_id.id), '|', ('effective_end', '=', False), ('effective_end', '>=', rec.effective_start)]
+                    if rec.effective_end:
+                        domain.append(('effective_start', '<=', rec.effective_end))
+                    if self.with_context(active_test=False).search_count(domain):
+                        raise ValidationError('Enabled policy dates overlap in this scope.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(v.get('status', 'draft') != 'draft' or v.get('revision', 1) != 1 for v in vals_list):
+            raise AccessError('Create a draft revision first.')
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'revision' in vals or 'status' in vals:
+            raise AccessError('Use the policy lifecycle actions.')
+        if any(r.status != 'draft' for r in self):
+            raise AccessError('Enabled and retired revisions are immutable.')
+        return super().write(vals)
+
+    def action_enable(self):
+        if not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+            raise AccessError('Allocation manager required.')
+        if any(r.status != 'draft' for r in self):
+            raise ValidationError('Only draft policies can be enabled.')
+        super(Policy, self).write({'status': 'enabled'})
+
+    def action_retire(self):
+        if not self.env.user.has_group('gt_shortage_allocation_rules.group_manager'):
+            raise AccessError('Allocation manager required.')
+        if any(r.status != 'enabled' for r in self):
+            raise ValidationError('Only enabled policies can be retired.')
+        super(Policy, self).write({'status': 'retired'})
+
+    def action_new_revision(self):
+        self.ensure_one()
+        self.check_access('write')
+        if self.status != 'retired':
+            raise ValidationError('Retire the old policy before creating its successor.')
+        self._lock_scope()
+        latest = self.with_context(active_test=False).search([('company_id', '=', self.company_id.id), ('code', '=', self.code)], order='revision desc', limit=1)
+        draft = self.copy({'code': self.code + '-DRAFT', 'revision': 1})
+        super(Policy, draft).write({'code': self.code, 'revision': latest.revision + 1})
+        return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': draft.id, 'view_mode': 'form'}
+
+    def unlink(self):
+        if any(r.status != 'draft' for r in self):
+            raise AccessError('Historical policies cannot be deleted.')
+        return super().unlink()
+
+
+class Quota(models.Model):
+    _name = 'gt.allocation.quota'
+    _description = 'Customer Share of Allocation Pool'
+    _order = 'sequence, id'
+    _check_company_auto = True
+
+    policy_id = fields.Many2one('gt.allocation.policy', required=True, check_company=True, ondelete='cascade')
+    company_id = fields.Many2one(related='policy_id.company_id', store=True)
+    partner_id = fields.Many2one('res.partner', required=True, check_company=True, ondelete='restrict')
+    percentage = fields.Float(required=True, digits=(5, 2))
+    active = fields.Boolean(default=True)
+    sequence = fields.Integer(default=10)
+    notes = fields.Text()
+    _customer_unique = models.Constraint('UNIQUE(policy_id, partner_id)', 'One quota per commercial customer and policy.')
+
+    def _lock_policies(self):
+        for policy in self.policy_id.sorted('id'):
+            self.env.cr.execute('SELECT id FROM gt_allocation_policy WHERE id = %s FOR UPDATE', [policy.id])
+            if policy.status != 'draft':
+                raise AccessError('Quota history is immutable; create a new policy revision.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            self.env['gt.allocation.policy'].browse(vals['policy_id']).check_access('write')
+        records = super().create(vals_list)
+        records._lock_policies()
+        return records
+
+    def write(self, vals):
+        self._lock_policies()
+        result = super().write(vals)
+        self._lock_policies()
+        return result
+
+    def unlink(self):
+        self._lock_policies()
+        return super().unlink()
+
+    @api.constrains('percentage', 'partner_id', 'policy_id', 'active')
+    def _validate_quota(self):
+        self._lock_policies()
+        for rec in self:
+            if not math.isfinite(rec.percentage) or not 0 < rec.percentage <= 100 or abs(rec.percentage * 100 - round(rec.percentage * 100)) > 1e-7:
+                raise ValidationError('Quota must be greater than zero and at most 100, with two decimal places.')
+            if rec.partner_id != rec.partner_id.commercial_partner_id:
+                raise ValidationError('Select the commercial customer.')
+        for policy in self.policy_id:
+            quotas = self.with_context(active_test=False).search([('policy_id', '=', policy.id), ('active', '=', True)])
+            if sum(round(q.percentage * 100) for q in quotas) > 10000:
+                raise ValidationError('Total active quotas cannot exceed 100%.')
