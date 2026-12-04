@@ -281,6 +281,13 @@ class TestOperations(AllocationCase):
     def test_operations_native_picking_cancel(self):
         batch, move = self.single()
         self.apply(batch)
+        before = self.native()
+        precision = self.env['decimal.precision'].search([('name', '=', 'Product Unit')])
+        original_digits = precision.digits
+        precision.digits = original_digits+1
+        with self.assertRaises(ValidationError): move.picking_id.with_user(self.operator).action_cancel()
+        self.assertEqual(self.native(), before)
+        precision.digits = original_digits
         move.picking_id.with_user(self.operator).action_cancel()
         self.assertEqual(move.state, 'cancel')
         self.assertEqual(move.quantity, 0)
