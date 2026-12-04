@@ -190,7 +190,8 @@ class Move(models.Model):
             with self.env.cr.savepoint(), capability('assignment', holds=[hold.id], scopes=[hold.scope_id]):
                 result = super()._update_reserved_quantity(need, location_id, lot_id, package_id, owner_id, strict)
                 hold._assert_limit()
-                hold._native_consistency()
+                if not permitted({'execute', 'probe'}):
+                    hold._native_consistency()
                 hold._set({'last_native_reserved': hold._reserved()})
                 return result
         return super()._update_reserved_quantity(need, location_id, lot_id, package_id, owner_id, strict)
@@ -283,7 +284,8 @@ class MoveLine(models.Model):
                    for line in records if line.move_id.sudo().gt_allocation_hold_id):
                 raise ValidationError('Completed managed deliveries cannot acquire additional move lines.')
             holds._assert_limit()
-            holds._native_consistency()
+            if not permitted({'execute', 'probe', 'assignment'}):
+                holds._native_consistency()
             for hold in holds:
                 hold._set({'last_native_reserved': hold._reserved()})
             return records
@@ -310,7 +312,7 @@ class MoveLine(models.Model):
             holds |= self._gt_holds()
             if holds and not all(permitted({'done', 'cancel', 'demand'}, h.id) for h in holds):
                 holds._assert_limit()
-                if not all(permitted({'release'}, h.id) for h in holds):
+                if not all(permitted({'release', 'execute', 'probe', 'assignment'}, h.id) for h in holds):
                     holds._native_consistency()
                 for hold in holds:
                     hold._set({'last_native_reserved': hold._reserved()})

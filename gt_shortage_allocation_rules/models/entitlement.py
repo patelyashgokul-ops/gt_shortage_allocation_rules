@@ -298,6 +298,12 @@ class Hold(models.Model):
 
     def _reconcile(self, reason='Manager operational reconciliation'):
         """Never invent stock or repair an unexplained reservation deficit."""
+        consistency = {}
+        for scope in self.sudo().scope_id:
+            try:
+                self.sudo().filtered(lambda h: h.scope_id == scope)._native_consistency()
+            except ValidationError as exc:
+                consistency[scope.id] = str(exc)
         for hold in self.sudo():
             reserved, authorized = hold._reserved(), hold._authorization()
             native_done = sum(line.quantity_product_uom for line in hold.move_ids.filtered(lambda m: m.state == 'done').move_line_ids)
@@ -311,10 +317,8 @@ class Hold(models.Model):
                 difference.append('Unexplained native reservation reduction; no stock was restored.')
             if len(hold.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))) > 1:
                 difference.append('Multiple open moves in one lineage require attribution review.')
-            try:
-                hold._native_consistency()
-            except ValidationError as exc:
-                difference.append(str(exc))
+            if consistency.get(hold.scope_id.id):
+                difference.append(consistency[hold.scope_id.id])
             hold._set(dict(attention=' '.join(difference), last_native_reserved=reserved, last_native_delivered=native_done))
             hold.scope_id._audit('operational_reconciliation', reason,
                 new=dict(hold_id=hold.id, reserved=reserved, authorized=authorized, delivered=native_done, exception=hold.attention))

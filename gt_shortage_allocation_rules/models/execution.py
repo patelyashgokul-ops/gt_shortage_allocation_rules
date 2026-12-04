@@ -178,9 +178,14 @@ class Batch(models.Model):
             self._workflow_write(dict(execution_reference=reference, execution_evidence=evidence,
                 execution_fingerprint=fingerprint(evidence), actual_reserved_quantity=verified['actual_total'],
                 applied_by=self.env.uid, applied_at=fields.Datetime.now()))
+            actual_groups = {}
             for line in self.line_ids:
                 quantity = verified['actual_by_move'][line.stock_move_id.id]
-                line.sudo()._review_write({'actual_reserved_qty': quantity})
+                actual_groups.setdefault(quantity, []).append(line.id)
+            for quantity, ids in actual_groups.items():
+                self.env['gt.allocation.line'].browse(ids).sudo()._review_write({'actual_reserved_qty': quantity})
+            for line in self.line_ids:
+                quantity = verified['actual_by_move'][line.stock_move_id.id]
                 if quantity:
                     self.env['gt.allocation.entitlement']._grant(self, line, quantity,
                         canonical(dict(move_id=line.stock_move_id.id, before=diagnostic._reserved(before, line.stock_move_id.id),
@@ -188,10 +193,13 @@ class Batch(models.Model):
         holds._assert_limit()
         holds._native_consistency()
         self._workflow_write({'state': 'applied', 'execution_status': 'applied'})
+        for exception in self.exception_ids.filtered(lambda e: not e.resolved and e.code in (
+                'NATIVE_RESERVATION_FAILED', 'RESERVATION_SHORTFALL', 'RESERVATION_EXCEEDED', 'PHASE4_RELEASE_BLOCKED')):
+            exception._resolve('The complete native reservation retry was independently verified successfully.')
         self._event('allocation_execution', 'approved', 'All additional native reservations independently verified.',
                     new=dict(execution_reference=reference, actual=verified, evidence_fingerprint=self.execution_fingerprint))
         self._notice('Native additional reservations verified: %s units. Execution %s.' % (verified['actual_total'], reference))
-        holds._reconcile('Successful native allocation execution baseline.')
+        self.entitlement_ids.sudo().hold_id._reconcile('Successful native allocation execution baseline.')
 
     def action_reconcile(self):
         self._authorize_workflow(manager=True)
