@@ -489,6 +489,24 @@ class TestOperations(AllocationCase):
         self.assertEqual(move.quantity, 70)
         self.assertEqual(move.gt_allocation_hold_id.protected_qty, 0)
         self.assertEqual(len(move.gt_allocation_hold_id.entitlement_ids), 2)
+        # A deficit can span several historical grants. Retire each selected
+        # portion without falsely clearing the unresolved remainder.
+        self.env.flush_all()
+        self.assertEqual(len(move.move_line_ids), 1)
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=20,quantity_product_uom=20 WHERE id=%s', [move.move_line_ids.id])
+        self.env.cr.execute('UPDATE stock_move SET quantity=20 WHERE id=%s', [move.id])
+        self.env.cr.execute('UPDATE stock_quant SET reserved_quantity=20 WHERE product_id=%s AND location_id=%s', [self.product.id, move.location_id.id])
+        self.env.invalidate_all()
+        first.action_reconcile()
+        for allocation, quantity in ((second, 30), (first, 20)):
+            release = self.wizard(allocation, 'controlled_release')
+            release.write(dict(entitlement_id=allocation.entitlement_ids.id, quantity=quantity, retire_missing=True,
+                reason='Manager retires measured missing coverage across successive allocation cycles.'))
+            release.action_confirm()
+            self.assertEqual(move.quantity, 20)
+            self.assertEqual(bool(move.gt_allocation_hold_id.attention), allocation == second)
+        self.assertEqual(first.actual_reserved_quantity+second.actual_reserved_quantity, 70)
+        self.assertEqual(first.entitlement_ids.remaining_qty+second.entitlement_ids.remaining_qty, 20)
 
     def test_operations_unsupported_manual_split_merge(self):
         batch, move = self.single()
@@ -509,6 +527,9 @@ class TestOperations(AllocationCase):
         self.env.invalidate_all()
         batch.action_reconcile()
         self.assertTrue(batch.entitlement_ids.hold_id.attention)
+        discrepancy = batch.exception_ids.filtered(lambda e: e.code == 'RESERVATION_DRIFT' and not e.resolved)
+        self.assertEqual(discrepancy.expected_quantity, 60)
+        self.assertEqual(discrepancy.actual_quantity, 40)
         self.assertEqual(batch.current_managed_reserved, 40)
         self.assertEqual(batch.actual_reserved_quantity, 60)
         move._action_assign()
