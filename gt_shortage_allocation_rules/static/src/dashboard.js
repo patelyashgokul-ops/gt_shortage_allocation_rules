@@ -214,6 +214,9 @@ export class AllocationDashboard extends Component {
             reconciliation: [["reference", _t("Allocation")], ["customer", _t("Customer")], ["applied", _t("Historical Applied")], ["reserved", _t("Current Managed Reservation")], ["delivered", _t("Attributed Delivered")], ["released", _t("Released")], ["remaining", _t("Remaining Authorization")], ["status", _t("Status")], ["reason", _t("Exception Reason")]],
             exceptions: [["code", _t("Code")], ["severity", _t("Severity")], ["description", _t("Description")], ["detected", _t("Detected (UTC)")], ["resolved", _t("Resolved")], ["advice", _t("Recommended Action")]],
         };
+        if (this.state.tab === "live") fields.live.push(["excluded_demand_count", _t("Excluded Demand Cases")],
+            ["diagnostic_reason", _t("Demand Exclusion Reasons")], ["excluded_stock", _t("Excluded Physical Stock")],
+            ["stock_exclusion_reasons", _t("Stock Exclusion Reasons")]);
         return [...common, ...fields[this.state.tab]].map(([key, label]) => ({ key, label }));
     }
     cell(row, key) {

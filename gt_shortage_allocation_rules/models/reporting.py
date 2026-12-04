@@ -239,6 +239,10 @@ class Reporting(models.AbstractModel):
                     order_ids=list({r['order'] for r in calculation['rows']}),
                     earliest=min((r['scheduled'] for r in calculation['rows'] if r['scheduled']), default=''),
                     protected=sum(protected.values()), move_ids=sorted(move_ids))
+                row.update(excluded_demand_count=len(calculation['exclusions']),
+                    diagnostic_reason='; '.join(sorted({item['code'] for item in calculation['exclusions']})),
+                    excluded_stock=float(calculation['excluded_physical']),
+                    stock_exclusion_reasons='; '.join(sorted({code for item in calculation['stock_exclusions'] for code in item['codes']})))
                 row['reserved_move_ids'] = [r['move'] for r in calculation['rows'] if r['reserved'] > 0]
                 row['pending_move_ids'] = [r['move'] for r in calculation['rows'] if r['unmet'] > 0]
                 row['quant_ids'] = [q[0] for q in calculation['source']['quants'] if q[1] in calculation['locations'] and not any(q[4:7])]
