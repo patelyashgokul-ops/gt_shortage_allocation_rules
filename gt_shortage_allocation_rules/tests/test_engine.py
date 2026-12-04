@@ -282,6 +282,13 @@ class TestEngine(AllocationCase):
         # Dozen quantities must be representable at the native 0.01 precision.
         self.assertEqual(result['allocated'],Decimal('10.20'))
         self.assertAlmostEqual(float(result['precision_residual']),.05)
+        triple = self.env['uom.uom'].create({'name':'Triple allocation unit','relative_uom_id':self.product.uom_id.id,'relative_factor':3})
+        self.product.uom_ids |= triple
+        move = self.delivery_moves(order)
+        move.write({'uom_id':triple.id,'product_uom_qty':.1})
+        move._action_assign(force_qty=.1)
+        result = self.collect()
+        self.assertEqual((result['outstanding'],result['reserved'],result['unmet']),(Decimal('.3'),Decimal('.3'),0))
 
     def test_fingerprint_policy_quota_precision_scope(self):
         self.sale()

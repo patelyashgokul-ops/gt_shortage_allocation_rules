@@ -163,7 +163,8 @@ class AllocationEngine(models.AbstractModel):
                     self._routes(move.route_ids | sale.route_ids, warehouse)
                 except ValidationError:
                     reason = 'unsupported_route'
-            outstanding = number(move.uom_id._compute_quantity(move.product_uom_qty, product.uom_id, round=False))
+            number(move.product_uom_qty)  # Reject invalid values before native rounding.
+            outstanding = number(move.uom_id._compute_quantity(move.product_uom_qty, product.uom_id, rounding_method='HALF-UP'))
             reserved = sum((number(ml.quantity_product_uom) for ml in lines), Decimal(0))
             if (outstanding < 0 or reserved < 0 or reserved > outstanding or
                     any(ml.location_id not in locations or ml.location_dest_id != move.location_dest_id or ml.product_id != product for ml in lines)):
