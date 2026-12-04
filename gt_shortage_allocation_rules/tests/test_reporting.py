@@ -135,6 +135,11 @@ class TestReporting(AllocationCase):
                 self.env['gt.allocation.reporting'].with_user(self.manager).dashboard(filters)
         with self.assertRaises(AccessError):
             self.env['report.gt_shortage_allocation_rules.allocation_summary'].with_user(self.stranger)._get_report_values(batch.ids)
+        self.manager.company_ids |= other_company
+        switched = self.env['gt.allocation.reporting'].with_user(self.manager).with_context(
+            allowed_company_ids=[self.env.company.id, other_company.id]).dashboard({'company_id': other_company.id})
+        self.assertEqual(switched['actions']['demand']['context']['allowed_company_ids'], [other_company.id])
+        self.assertFalse(switched['live'])
 
     def test_reporting_customer_filter_never_redefines_pool(self):
         self.proposal()

@@ -146,11 +146,12 @@ export class AllocationDashboard extends Component {
     open(action) { return this.action.doAction(action); }
     openRow(row) {
         const model = { live: "gt.allocation.scope", customers: "res.partner", pending: "stock.move", history: "gt.allocation.batch", reconciliation: "gt.allocation.entitlement", exceptions: "gt.allocation.exception" }[this.state.tab];
-        return this.open({ type: "ir.actions.act_window", res_model: model, res_id: row.customer_id || row.id, views: [[false, "form"]] });
+        return this.open({ type: "ir.actions.act_window", res_model: model, res_id: row.customer_id || row.id, views: [[false, "form"]],
+            context: { allowed_company_ids: [this.state.data.company_id] } });
     }
     simulate() {
         return this.open({ type: "ir.actions.act_window", res_model: "gt.allocation.generate.wizard", views: [[false, "form"]], target: "new",
-            context: { default_company_id: this.state.filters.company_id, default_warehouse_id: this.state.filters.warehouse_id, default_product_id: this.state.filters.product_id } });
+            context: { allowed_company_ids: [this.state.filters.company_id], default_company_id: this.state.filters.company_id, default_warehouse_id: this.state.filters.warehouse_id, default_product_id: this.state.filters.product_id } });
     }
     async exportCsv() {
         this.state.exporting = true;

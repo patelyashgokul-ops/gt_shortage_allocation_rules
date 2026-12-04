@@ -455,7 +455,8 @@ class Reporting(models.AbstractModel):
 
     def _action(self, model, ids):
         return dict(type='ir.actions.act_window', name=_('Allocation Analysis'), res_model=model,
-                    view_mode='list,form', domain=[('id', 'in', ids)])
+                    view_mode='list,form', domain=[('id', 'in', ids)],
+                    context={'allowed_company_ids': [self.env.company.id]})
 
     @api.model
     def export_csv(self, dataset, filters=None):
@@ -500,4 +501,4 @@ class Reporting(models.AbstractModel):
         values = self._filters(filters)
         if not values['customer_id']:
             raise ValidationError(_('Select one commercial customer for the internal statement.'))
-        return self.env.ref(PREFIX+'action_customer_pdf').report_action([], data={'filters': filters})
+        return self.env.ref(PREFIX+'action_customer_pdf').with_company(values['company_id']).report_action([], data={'filters': filters})
