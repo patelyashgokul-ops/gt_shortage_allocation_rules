@@ -6,6 +6,14 @@ used directly by the dashboard, Chart.js and PDF layouts. Use a Python/PostgreSQ
 combination supported by your Odoo server; verification environment details belong
 to the release evidence, not a universal deployment guarantee.
 
+Use a maintained official Odoo 20 revision. Earlier native attachment garbage
+collection code could pass a cleanup suffix into a path validator and fail during
+test cleanup. The official 20.0 branch at commit
+44f5a49d6f6ea75f4e96f4ba80cad09ce272d584 includes the native recovery correction.
+Rehearse attachment maintenance on your deployment; Windows read-only-file cleanup
+warnings require separate administrator attention. The addon does not patch native
+attachment storage or disable test cleanup.
+
 1. Back up your database and filestore. Test in a separate database first.
 2. Place the single gt_shortage_allocation_rules directory on the addons path.
 3. Restart Odoo, update the Apps list and install Shortage Allocation Rules.
