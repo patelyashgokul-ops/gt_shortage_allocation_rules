@@ -16,6 +16,7 @@
 | PDF missing or glyphs absent | Verify native PDF engine, wkhtmltopdf, reachable local report URL and installed fonts. Render a real PDF, not just HTML. |
 | Reporting exceeds limits | Select product/warehouse/customer and a narrower historical range. Avoid combining incompatible UoMs. |
 | Uninstall refused | Follow the safe removal guide across every company, including archived revisions; reconcile and retire operational scopes first. |
+| Native filestore GC assertion | The pristine Windows verification runtime has an unresolved native Odoo attachment-cleanup failure. This candidate is not certified for publication. Use an officially corrected supported runtime and repeat verification; do not patch core files or delete customer attachment data as an addon workaround. |
 
 Contact Golok Technology at patelyash.gokul@gmail.com. Include module/Odoo version,
 operation, redacted error text, selected company/warehouse configuration, timestamps

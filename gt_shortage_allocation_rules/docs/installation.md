@@ -39,7 +39,9 @@ to explicitly managed product/warehouse scopes.
 For distributor-scale workloads, have the database administrator review PostgreSQL
 query planning and JIT settings. Final large-fixture verification uses `jit=off`
 on its disposable database. Default-JIT diagnostics produced prolonged guarded
-snapshot reads. This tuning changes query execution, not permissions or transaction
+snapshot reads. Keep autovacuum/ANALYZE enabled and planner statistics current;
+rollback-only bulk test fixtures require an explicit statistics refresh before
+measurement. This tuning changes query execution, not permissions or transaction
 safety; it is not applied automatically by the addon. Rehearse your own workload
 before production and allow for slow native stock application. No latency SLA is
 offered, and default-JIT distributor-scale latency is not certified by this release.
