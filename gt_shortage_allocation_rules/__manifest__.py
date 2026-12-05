@@ -3,6 +3,7 @@
     'summary': 'Allocate scarce inventory using customer priorities, percentage quotas, and approved reservation rules.',
     'version': '20.0.5.0.0',
     'author': 'Golok Technology',
+    'live_test_url': 'https://mail.google.com/mail/?view=cm&fs=1&to=patelyash.gokul%40gmail.com&su=Schedule%20Demo%20-%20Shortage%20Allocation%20Rules',
     'support': 'patelyash.gokul@gmail.com',
     'price': 129.0,
     'currency': 'USD',
