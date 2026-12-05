@@ -1,11 +1,29 @@
 # Copyright 2026 Golok Technology
 from odoo.exceptions import ValidationError
+from odoo.tests.common import tagged
+from .common import AllocationCase
 from .test_operations import TestOperations
 
 
-class TestReleaseRemoval(TestOperations):
-    # Do not run inherited business tests a second time under this class.
-    pass
+@tagged('post_install', '-at_install')
+class TestReleaseRemoval(AllocationCase):
+    single = TestOperations.single
+    apply = TestOperations.apply
+    wizard = TestOperations.wizard
+    native = TestOperations.native
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env.user.group_ids |= cls.env.ref('gt_shortage_allocation_rules.group_manager')
+        cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.env.company.id)], limit=1)
+        cls.warehouse.out_type_id.reservation_method = 'manual'
+        cls.product = cls.make_product('Removal authorization fixture')
+        cls.customer = cls.make_customer('Removal customer')
+        cls.policy = cls.make_policy(cls.warehouse, cls.product)
+        cls.manager = cls.make_user('release_removal_manager', role='manager')
+        cls.manager.group_ids |= cls.env.ref('stock.group_stock_manager') | cls.env.ref('sales_team.group_sale_manager')
+        cls.env.company.allocation_reviewer_id = cls.manager
 
 
 def test_release_removal_blocks_active_authorization(self):
@@ -23,8 +41,4 @@ def test_release_removal_blocks_active_authorization(self):
     self.assertEqual(batch.state, 'applied')
 
 
-# Use a single dedicated case with the same meaningful integration fixture.
-for _name in dir(TestOperations):
-    if _name.startswith('test_'):
-        setattr(TestReleaseRemoval, _name, None)
 TestReleaseRemoval.test_release_removal_blocks_active_authorization = test_release_removal_blocks_active_authorization
