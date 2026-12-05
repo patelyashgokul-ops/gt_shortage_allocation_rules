@@ -7,6 +7,10 @@ from odoo.exceptions import AccessError, ValidationError
 from ..services.calculation import fingerprint
 from .planning import trusted_defaults
 
+from odoo.tools.translate import LazyTranslate
+
+_lt = LazyTranslate(__name__, default_lang='en_US')
+
 PREFIX = 'gt_shortage_allocation_rules.'
 REVIEW_ACTIVITY = PREFIX + 'activity_review'
 
@@ -14,9 +18,9 @@ REVIEW_ACTIVITY = PREFIX + 'activity_review'
 def reason_text(value):
     value = (value or '').strip()
     if len(value) < 10 or len(set(value.lower())) < 4:
-        raise ValidationError(_('Enter a meaningful reason of at least ten characters.'))
+        raise ValidationError(_lt('Enter a meaningful reason of at least ten characters.'))
     if len(value) > 4000:
-        raise ValidationError(_('Keep the reason within 4,000 characters.'))
+        raise ValidationError(_lt('Keep the reason within 4,000 characters.'))
     return value
 
 

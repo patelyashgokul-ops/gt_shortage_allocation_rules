@@ -13,7 +13,7 @@ def fence_moves(moves):
 
 def managed_actor(env, holds):
     if holds and env.user.has_group('gt_shortage_allocation_rules.group_auditor') and not env.user.has_group('gt_shortage_allocation_rules.group_manager'):
-        raise AccessError(_('Allocation Auditors have read-only access to managed stock operations.'))
+        raise AccessError(env._('Allocation Auditors have read-only access to managed stock operations.'))
 
 
 def stale_approvals(moves):
@@ -23,9 +23,9 @@ def stale_approvals(moves):
     batches = moves.env['gt.allocation.batch'].sudo().search([
         ('state', '=', 'approved'), ('source_move_ids', 'in', moves.ids)], order='id', limit=20001)
     if len(batches) > 20000:
-        raise ValidationError(_('Too many affected approvals; resolve historical planning scope first.'))
+        raise ValidationError(moves.env._('Too many affected approvals; resolve historical planning scope first.'))
     for batch in batches:
-        batch._mark_stale(_('Native demand changed after approval. Create and approve a new simulation.'), 'EXECUTION_SOURCE_CHANGED')
+        batch._mark_stale(moves.env._('Native demand changed after approval. Create and approve a new simulation.'), 'EXECUTION_SOURCE_CHANGED')
 
 
 class Move(models.Model):
