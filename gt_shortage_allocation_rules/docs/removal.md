@@ -33,3 +33,37 @@ export required audit/report evidence first. Reinstallation does not restore it.
    records removed by uninstall require restoration from a suitable backup if needed.
 
 Do not remove source files or force uninstall while active managed inventory remains.
+
+## Administrative scope retirement
+
+The current native scope form exposes reconciliation and release actions, but does
+not expose a final scope-retirement dialog. This last removal prerequisite requires
+a qualified Odoo administrator using the existing authenticated model API or Odoo
+shell. Daily allocation configuration and operation do not require this procedure.
+
+After completing steps 1–5 above, start the standard Odoo shell for the selected
+database using its protected server configuration. Use an existing active internal
+Allocation Manager who is authorized for the scope's company; the inactive technical
+superuser is not an operational actor. Replace the login and selected scope ID below
+with values verified in that database, and rehearse against a disposable copy first:
+
+```python
+operator = env['res.users'].search([
+    ('login', '=', 'AUTHORIZED_MANAGER_LOGIN'), ('active', '=', True)
+], limit=1)
+assert operator and not operator.share
+scopes = env['gt.allocation.scope'].with_user(operator).with_context(
+    allowed_company_ids=operator.company_ids.ids
+)
+scope = scopes.browse(VERIFIED_SCOPE_ID).exists()
+assert len(scope) == 1
+scope.action_retire('All managed demand and authorization reconciled for planned removal.')
+assert scope.state == 'retired'
+env.cr.commit()
+```
+
+Repeat only for individually reconciled scopes. This calls the same protected
+retirement method tested by the application; it does not override its permissions,
+stock checks or prerequisites. Do not use raw SQL or force state changes to bypass
+the guard. If administrator-assisted retirement is unavailable, retain the installed
+module and contact support instead of removing its source or forcing uninstall.
