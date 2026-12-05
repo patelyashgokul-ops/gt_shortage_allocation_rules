@@ -110,6 +110,7 @@ TestReleaseRemoval.test_release_600_approved_550_available_is_atomic = test_rele
 
 
 def test_release_private_attachment_follows_batch_access(self):
+    import base64
     from odoo.exceptions import AccessError
     from odoo.tests.common import new_test_user
     batch, move = self.single()
@@ -117,7 +118,7 @@ def test_release_private_attachment_follows_batch_access(self):
         name='Private allocation support evidence.txt', raw=b'Private allocation evidence',
         res_model=batch._name, res_id=batch.id, mimetype='text/plain'))
     self.assertFalse(attachment.public)
-    self.assertEqual(attachment.read(['raw'])[0]['raw'], b'Private allocation evidence')
+    self.assertEqual(base64.b64decode(attachment.read(['raw'])[0]['raw']['content']), b'Private allocation evidence')
     company = self.make_company('Private attachment isolated company')
     foreign = self.make_user('release_foreign_attachment', role='auditor', company_id=company.id, company_ids=[company.id])
     foreign.group_ids |= self.env.ref('stock.group_stock_manager') | self.env.ref('sales_team.group_sale_manager')
@@ -135,7 +136,7 @@ def test_release_private_attachment_follows_batch_access(self):
     with self.assertRaises(AccessError):
         attachment.with_user(self.manager).read(['raw'])
     rule.unlink()
-    self.assertEqual(attachment.with_user(self.manager).read(['raw'])[0]['raw'], b'Private allocation evidence')
+    self.assertEqual(base64.b64decode(attachment.with_user(self.manager).read(['raw'])[0]['raw']['content']), b'Private allocation evidence')
 
 
 TestReleaseRemoval.test_release_private_attachment_follows_batch_access = test_release_private_attachment_follows_batch_access
