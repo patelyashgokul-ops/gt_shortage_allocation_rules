@@ -141,6 +141,21 @@ class TestReporting(AllocationCase):
         self.assertTrue(any(row['status_code'] in ('drift', 'review') for row in data['reconciliation']))
         self.assertEqual(self.native(), before)
 
+    def test_reporting_actions_have_native_views_and_exact_move_domains(self):
+        batch = self.approved()
+        data = self.report()
+        self.assertEqual(set(data['actions']['demand']['domain'][0][2]), set(batch.line_ids.stock_move_id.ids))
+        self.assertEqual(set(data['actions']['pending']['domain'][0][2]), set(batch.line_ids.stock_move_id.ids))
+        self.assertEqual(data['actions']['reserved']['domain'][0][2], [])
+        actions = list(data['actions'].values())+[queue['action'] for queue in data['queues']]
+        actions += [entry['action'] for row in data['customers'] for entry in row['actions']]
+        for action in actions:
+            self.assertEqual(action['views'], [(False,'list'),(False,'form')])
+            self.assertEqual(action['context']['allowed_company_ids'], [self.env.company.id])
+        self.apply(batch)
+        current = self.report()
+        self.assertEqual(set(current['actions']['reserved']['domain'][0][2]), set(batch.line_ids.stock_move_id.ids))
+
     def test_reporting_unauthorized_rpc_and_export(self):
         for method, args in [('dashboard', [{}]), ('filter_options', []), ('search_customers', ['Dealer']), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
             with self.subTest(method=method), self.assertRaises(AccessError):

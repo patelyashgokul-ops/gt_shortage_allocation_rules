@@ -517,7 +517,7 @@ class Reporting(models.AbstractModel):
             if not queue['oldest'] and oldest:
                 queue['oldest'] = fields.Datetime.to_string(oldest)
             queue['age_hours'] = (now-fields.Datetime.to_datetime(queue['oldest'])).total_seconds()/3600 if queue['oldest'] else None
-            queue['responsible'] = ', '.join(owners.mapped('display_name')) or (_('Unassigned — configure the company allocation reviewer') if manager else _('Allocation Manager — assignment visible to managers'))
+            queue['responsible'] = (_('No pending records') if not records else ', '.join(owners.mapped('display_name')) or (_('Unassigned — configure the company allocation reviewer') if manager else _('Allocation Manager — assignment visible to managers')))
             queue['scope'] = ', '.join(warehouses.mapped('display_name')[:3]+products.mapped('display_name')[:3])
         by_scope = {row['id']: row for row in data['live']}
         for row in data['live']:
@@ -593,7 +593,7 @@ class Reporting(models.AbstractModel):
 
     def _action(self, model, ids):
         return dict(type='ir.actions.act_window', name=_('Allocation Analysis'), res_model=model,
-                    view_mode='list,form', domain=[('id', 'in', ids)],
+                    view_mode='list,form', views=[(False, 'list'), (False, 'form')], domain=[('id', 'in', ids)],
                     context={'allowed_company_ids': [self.env.company.id]})
 
     @api.model
