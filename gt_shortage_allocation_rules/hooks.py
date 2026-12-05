@@ -6,6 +6,7 @@ def post_init_hook(env):
 
 
 def uninstall_hook(env):
+    assert_safe_removal(env)
     # Remove only this addon's coordination objects; never adjust inventory.
     env.cr.execute('''
         DROP FUNCTION IF EXISTS gt051_inventory_fence() CASCADE;
@@ -15,6 +16,31 @@ def uninstall_hook(env):
         DROP TABLE IF EXISTS gt051_stock_fence;
         DROP TABLE IF EXISTS gt051_config_epoch;
     ''')
+
+
+def assert_safe_removal(env):
+    """Fail before native uninstall removes the authorization models.
+
+    Check every company, including archived configuration. This is an
+    administrative removal prerequisite, not a replacement for stock fences.
+    """
+    from odoo import _
+    from odoo.exceptions import ValidationError
+
+    env = env(su=True)
+    env['gt.allocation.stock.fence']._configuration(
+        env['res.company'].search([]).ids, exclusive=True)
+    active_scope = env['gt.allocation.scope'].search_count([('state', '!=', 'retired')])
+    enabled_policy = env['gt.allocation.policy'].with_context(active_test=False).search_count([
+        ('status', '=', 'enabled')])
+    open_batch = env['gt.allocation.batch'].search_count([
+        ('state', 'in', ['submitted', 'approved', 'applied'])])
+    if active_scope or enabled_policy or open_batch:
+        raise ValidationError(_(
+            'Before uninstalling Shortage Allocation Rules, reconcile managed stock, '
+            'resolve submitted and approved allocations, close applied allocations, '
+            'retire all enabled policy revisions and retire every managed scope in '
+            'every company. Back up the database before removal.'))
 
 
 def seed_companies(env, companies):
