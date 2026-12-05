@@ -42,3 +42,42 @@ def test_release_removal_blocks_active_authorization(self):
 
 
 TestReleaseRemoval.test_release_removal_blocks_active_authorization = test_release_removal_blocks_active_authorization
+
+
+def test_release_quota_distributor_native_quantities(self):
+    self.product.name = 'Industrial Electrical Component'
+    self.policy.strategy = 'quota'
+    self.stock_fixture(self.warehouse, self.product, 700)
+    moves = self.env['stock.move']
+    for letter, demand, protected, quota in zip('ABCD', [400, 300, 200, 100], [50, 20, 20, 10], [50, 30, 15, 5]):
+        customer = self.make_customer('Dealer '+letter)
+        self.env['gt.allocation.quota'].create(dict(policy_id=self.policy.id, partner_id=customer.id, percentage=quota))
+        move = self.delivery_moves(self.make_sale(self.warehouse, customer, self.product, demand))
+        move._update_reserved_quantity(protected, self.warehouse.lot_stock_id, strict=False)
+        moves |= move
+    self.policy.action_enable()
+    batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+    lines = batch.line_ids.sorted(lambda line: line.stock_move_id.id)
+    self.assertEqual(lines.mapped('proposed_qty'), [300, 180, 90, 30])
+    self.assertEqual((batch.outstanding_demand_snapshot, batch.eligible_unmet_demand_snapshot,
+        batch.eligible_available_quantity_snapshot, batch.shortage_quantity), (1000, 900, 600, 300))
+    batch.action_submit()
+    review = self.wizard(batch, 'override')
+    review.reason = 'Final release: approved dealer commitments in the 700-unit quota scenario.'
+    for line, quantity in zip(review.line_ids.sorted(lambda line: line.line_id.stock_move_id.id), [250, 180, 120, 50]):
+        line.new_qty = quantity
+    review.action_confirm()
+    self.wizard(batch, 'approve').action_confirm()
+    self.apply(batch)
+    self.assertEqual(batch.state, 'applied')
+    self.assertEqual(batch.actual_reserved_quantity, 600)
+    self.assertEqual(moves.mapped('quantity'), [300, 200, 140, 60])
+    self.assertEqual(moves.mapped('product_uom_qty'), [400, 300, 200, 100])
+    self.assertEqual([m.product_uom_qty-m.quantity for m in moves], [100, 100, 60, 40])
+    quants = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', 'child_of', self.warehouse.lot_stock_id.id)])
+    self.assertEqual(sum(quants.mapped('quantity')), 700)
+    self.assertEqual(sum(quants.mapped('reserved_quantity')), 700)
+    self.assertEqual(sum(moves.move_line_ids.mapped('quantity_product_uom')), 700)
+
+
+TestReleaseRemoval.test_release_quota_distributor_native_quantities = test_release_quota_distributor_native_quantities
