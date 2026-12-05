@@ -436,7 +436,11 @@ class TestStockExecution(AllocationCase):
         batch.action_submit()
         # Priority naturally selects a realistic subset. All 500 planning rows
         # remain covered by the same approval and native verification.
+        approval_started, approval_queries = time.perf_counter(), sql_db.sql_counter
         self.wizard(batch, 'approve').action_confirm()
+        logging.getLogger(__name__).info('PHASE6_APPROVAL_PERFORMANCE %s', json.dumps(dict(
+            customers=100, planning_moves=500, seconds=time.perf_counter()-approval_started,
+            queries=sql_db.sql_counter-approval_queries)))
         start, queries = time.perf_counter(), sql_db.sql_counter
         evidence = self.probe(batch)
         elapsed, count = time.perf_counter()-start, sql_db.sql_counter-queries
