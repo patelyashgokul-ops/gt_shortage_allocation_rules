@@ -81,3 +81,29 @@ def test_release_quota_distributor_native_quantities(self):
 
 
 TestReleaseRemoval.test_release_quota_distributor_native_quantities = test_release_quota_distributor_native_quantities
+
+
+def test_release_600_approved_550_available_is_atomic(self):
+    self.policy.strategy = 'proportional'
+    self.stock_fixture(self.warehouse, self.product, 700)
+    move = self.delivery_moves(self.make_sale(self.warehouse, self.customer, self.product, 1000))
+    move._update_reserved_quantity(100, self.warehouse.lot_stock_id, strict=False)
+    self.policy.action_enable()
+    batch = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+    self.assertEqual(batch.eligible_available_quantity_snapshot, 600)
+    batch.action_submit()
+    self.wizard(batch, 'approve').action_confirm()
+    self.assertEqual(batch.approved_allocation_quantity, 600)
+    self.env['stock.quant']._update_available_quantity(self.product, self.warehouse.lot_stock_id, -50)
+    self.apply(batch)
+    self.assertEqual(batch.state, 'stale')
+    self.assertEqual(batch.actual_reserved_quantity, 0)
+    self.assertEqual(move.quantity, 100)
+    self.assertEqual(move.product_uom_qty, 1000)
+    quants = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', 'child_of', self.warehouse.lot_stock_id.id)])
+    self.assertEqual(sum(quants.mapped('quantity')), 650)
+    self.assertEqual(sum(quants.mapped('reserved_quantity')), 100)
+    self.assertFalse(batch.entitlement_ids)
+
+
+TestReleaseRemoval.test_release_600_approved_550_available_is_atomic = test_release_600_approved_550_available_is_atomic
