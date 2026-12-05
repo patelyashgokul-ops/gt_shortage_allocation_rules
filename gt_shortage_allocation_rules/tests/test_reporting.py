@@ -406,6 +406,7 @@ class TestReporting(AllocationCase):
         self.stock_fixture(self.warehouse, self.product, 2000)
         moves[:20]._action_assign(force_qty=5)
         self.policy.action_enable()
+        self.analyze_bulk_fixture()
         self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         secondary = self.make_warehouse(self.env.company, 'RPS2')
         secondary.out_type_id.reservation_method = 'manual'
@@ -441,9 +442,11 @@ class TestReporting(AllocationCase):
         submitted = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
         submitted.action_submit()
         approved = self.env['gt.allocation.batch'].with_user(self.manager)._save_simulation(self.env.company, self.warehouse, self.product)
+        self.analyze_bulk_fixture()
         approved.action_submit()
         self.wizard(approved, 'approve').action_confirm()
-        metrics = dict(customers=100, orders=202, moves=len(moves | applied.entitlement_ids.hold_id.move_ids),
+        self.analyze_bulk_fixture()
+        metrics = dict(planner_statistics='ANALYZE after uncommitted bulk fixture setup; outside measurement timers', customers=100, orders=202, moves=len(moves | applied.entitlement_ids.hold_id.move_ids),
             protected_moves=20, warehouses=2, products=2, uoms=['units', 'kilograms'], applied_cycles=2, backorders=1, drift_cases=1)
         service = self.env['gt.allocation.reporting'].with_user(self.manager)
         all_values = service._filters({'category_id': category.id})

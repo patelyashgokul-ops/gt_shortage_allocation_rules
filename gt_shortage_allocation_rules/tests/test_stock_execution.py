@@ -436,6 +436,7 @@ class TestStockExecution(AllocationCase):
         batch.action_submit()
         # Priority naturally selects a realistic subset. All 500 planning rows
         # remain covered by the same approval and native verification.
+        self.analyze_bulk_fixture()
         approval_started, approval_queries = time.perf_counter(), sql_db.sql_counter
         self.wizard(batch, 'approve').action_confirm()
         logging.getLogger(__name__).info('PHASE6_APPROVAL_PERFORMANCE %s', json.dumps(dict(

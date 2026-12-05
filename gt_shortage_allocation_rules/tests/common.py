@@ -5,6 +5,21 @@ from odoo.tests.common import TransactionCase, new_test_user
 class AllocationCase(TransactionCase):
     """Reusable fixtures. No commits, external databases or production data."""
 
+    def analyze_bulk_fixture(self):
+        """Autovacuum cannot observe an uncommitted rollback-only bulk fixture.
+
+        Refresh planner statistics outside benchmark timers, as a maintained
+        distributor database would have. This changes neither data nor access.
+        """
+        from psycopg2 import sql
+        self.env.flush_all()
+        self.env.cr.execute("""SELECT tablename FROM pg_tables WHERE schemaname='public'
+            AND (tablename LIKE 'gt_allocation_%%' OR tablename LIKE 'stock_%%'
+                 OR tablename LIKE 'sale_%%' OR tablename IN
+                 ('res_partner','product_product','product_template','uom_uom'))""")
+        tables=[sql.Identifier(row[0]) for row in self.env.cr.fetchall()]
+        self.env.cr.execute(sql.SQL('ANALYZE {}').format(sql.SQL(', ').join(tables)))
+
     def setUp(self):
         super().setUp()
         # Earlier-phase calculation/approval fixtures represent existing native

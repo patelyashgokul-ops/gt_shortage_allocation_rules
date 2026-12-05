@@ -14,10 +14,10 @@ reconciliation and closure; immutable application audit evidence; dashboard,
 customer/historical/current reporting, two PDFs and protected CSV export.
 
 Final preparation adds customer documentation, verified USD pricing metadata and
-safe-removal prerequisites. Private snapshot checks validate batch access before
-reusing immutable evidence, avoiding repeated source domains; all public workflow
-and native source authorization remain enforced. Distributor-scale verification
-records PostgreSQL JIT settings explicitly; see installation guidance.
+safe-removal prerequisites. Existing workflow/source authorization and allocation
+calculations are preserved. Distributor-scale verification records PostgreSQL JIT
+settings and refreshes statistics after rollback-only bulk fixture preparation;
+see installation guidance.
 Publication remains subject to final acceptance,
 approved presentation and exact-package evidence. Consult development release
 reports for actual executed verification rather than treating this feature list

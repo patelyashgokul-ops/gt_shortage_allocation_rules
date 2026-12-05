@@ -379,6 +379,7 @@ class TestEngine(AllocationCase):
         self.env['stock.quant']._update_available_quantity(self.product,child,1000)
         moves[:20]._action_assign(force_qty=5)
         self.env.flush_all()
+        self.analyze_bulk_fixture()
         queries = sql_db.sql_counter
         start = time.perf_counter()
         result = self.collect()
