@@ -90,7 +90,7 @@ do not automatically refund consumed allocation rights.
 After new physical stock arrives, simulate the remaining shortage again, approve
 and apply the next cycle. When the entire eligible unmet scope can be covered,
 a manager may use Normal-stock Release on Managed Delivery Scopes, with its
-confirmation and reason. This revalidates sufficiency and grants/reserves only
+confirmation. This revalidates sufficiency and grants/reserves only
 the eligible remaining demand. It is not an automatic receipt action.
 
 Use Reconcile Managed Demand and batch reconciliation to compare actual native

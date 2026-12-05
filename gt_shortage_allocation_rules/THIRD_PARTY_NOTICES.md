@@ -14,6 +14,8 @@ subject to the dependency's license conditions. No Enterprise source is bundled.
 Python's standard library and Odoo's installed psycopg2 PostgreSQL driver are
 runtime dependencies. psycopg2 is LGPL with an OpenSSL exception; it is not copied
 into this addon. No external Python library is vendored or installed by the addon.
+The installed pytz runtime library is MIT licensed and MarkupSafe is BSD-3-Clause;
+both are referenced through the server environment and are not bundled here.
 Development-only test utilities and Playwright/PyMuPDF/profiling tools are excluded
 from the customer distribution.
 
