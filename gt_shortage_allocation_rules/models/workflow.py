@@ -270,6 +270,11 @@ class Workflow(models.Model):
         return {'status': 'valid', 'result': result, 'message': _('Valid at this check only. Physical stock remains unlocked.')}
 
     def _validate_quantities(self, result, changes=None, execution_retry=False):
+        # The batch domain verifies the complete immutable source scope. This
+        # private integrity check returns only a total, never hidden line data.
+        # Avoid rebuilding that same domain for every snapshot field below.
+        self.check_access('read')
+        self = self.sudo()
         rows = {r['move']: r for r in result['rows']}
         changes = changes or {}
         if set(changes) - set(self.line_ids.ids) or len(rows) != len(self.line_ids):
@@ -445,7 +450,13 @@ class Workflow(models.Model):
         return self._notification(_('Approved as a business authorization. Stock remains unreserved.'))
 
     def _overlapping_approvals(self):
+        self.check_access('read')
         candidates = self.sudo().search([('company_id', '=', self.company_id.id), ('product_id', '=', self.product_id.id), ('state', '=', 'approved'), ('id', '!=', self.id)])
+        if not candidates:
+            return False
+        # Conflict detection is a private boolean operation. Caller/source
+        # authorization is retained above; candidate identities are not exposed.
+        self = self.sudo()
         locations = set(self.location_scope_snapshot or [])
         moves = set(self.line_ids.stock_move_id.ids)
         return any(locations.intersection(b.location_scope_snapshot or []) or moves.intersection(b.line_ids.stock_move_id.ids) for b in candidates)
