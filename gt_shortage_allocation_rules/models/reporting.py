@@ -267,6 +267,9 @@ class Reporting(models.AbstractModel):
                     excluded_stock=float(calculation['excluded_physical']),
                     stock_exclusion_reasons='; '.join(sorted({code for item in calculation['stock_exclusions'] for code in item['codes']})))
                 row['reserved_move_ids'] = [r['move'] for r in calculation['rows'] if r['reserved'] > 0]
+                row['protected_move_ids'] = [r['move'] for r in calculation['rows'] if r['reserved'] > 0 and
+                    (not self.env['stock.move'].browse(r['move']).gt_allocation_hold_id or
+                     protected.get(self.env['stock.move'].browse(r['move']).gt_allocation_hold_id.id, 0) > 0)]
                 row['pending_move_ids'] = [r['move'] for r in calculation['rows'] if r['unmet'] > 0]
                 row['quant_ids'] = [q[0] for q in calculation['source']['quants'] if q[1] in calculation['locations'] and not any(q[4:7])]
                 row['requires_review'] = any(hold.attention or hold.product_id.uom_id.compare(hold._reserved(), hold.last_native_reserved) < 0 for hold in holds)
@@ -482,6 +485,7 @@ class Reporting(models.AbstractModel):
                 orders=service._action('sale.order', list({order for r in live for order in r['order_ids']})),
                 demand=service._action('stock.move', sorted(seen for r in live for seen in r['move_ids'])),
                 reserved=service._action('stock.move', [move for r in live for move in r['reserved_move_ids']]),
+                protected=service._action('stock.move', [move for r in live for move in r['protected_move_ids']]),
                 pending=service._action('stock.move', [move for r in live for move in r['pending_move_ids']]),
                 stock=service._action('stock.quant', [quant for r in live for quant in r['quant_ids']])),
             quantities=quantity, exceptions=[dict(id=e.id, code=e.code, severity=e.severity, description=e.description,

@@ -147,6 +147,7 @@ class TestReporting(AllocationCase):
         self.assertEqual(set(data['actions']['demand']['domain'][0][2]), set(batch.line_ids.stock_move_id.ids))
         self.assertEqual(set(data['actions']['pending']['domain'][0][2]), set(batch.line_ids.stock_move_id.ids))
         self.assertEqual(data['actions']['reserved']['domain'][0][2], [])
+        self.assertEqual(data['actions']['protected']['domain'][0][2], [])
         actions = list(data['actions'].values())+[queue['action'] for queue in data['queues']]
         actions += [entry['action'] for row in data['customers'] for entry in row['actions']]
         for action in actions:
