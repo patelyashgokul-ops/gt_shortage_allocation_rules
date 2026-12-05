@@ -24,7 +24,6 @@ def assert_safe_removal(env):
     Check every company, including archived configuration. This is an
     administrative removal prerequisite, not a replacement for stock fences.
     """
-    from odoo import _
     from odoo.exceptions import ValidationError
 
     env = env(su=True)
@@ -36,7 +35,7 @@ def assert_safe_removal(env):
     open_batch = env['gt.allocation.batch'].search_count([
         ('state', 'in', ['submitted', 'approved', 'applied'])])
     if active_scope or enabled_policy or open_batch:
-        raise ValidationError(_(
+        raise ValidationError(env._(
             'Before uninstalling Shortage Allocation Rules, reconcile managed stock, '
             'resolve submitted and approved allocations, close applied allocations, '
             'retire all enabled policy revisions and retire every managed scope in '
