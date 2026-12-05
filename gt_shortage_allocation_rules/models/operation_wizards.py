@@ -229,7 +229,7 @@ class NormalWizard(models.TransientModel):
             result = self.env['gt.allocation.engine']._calculate(scope.company_id, scope.warehouse_id, scope.product_id)
             value.update(expected_fingerprint=result['fingerprint'], expected_revision=result['policy'].revision,
                 available=float(result['pool']), unmet=float(result['unmet']), protected=float(result['protected']),
-                customer_summary='\n'.join('%s: additional %s; existing reservation %s' %
+                customer_summary='\n'.join(_('%s: additional %s; existing reservation %s') %
                     (self.env['res.partner'].browse(row['partner']).display_name, row['unmet'], row['reserved']) for row in result['rows']))
         return super().create(values)
 

@@ -47,7 +47,7 @@ class Batch(models.Model):
 
     def _execution_blocker(self):
         for batch in self:
-            batch.execution_blocker = 'Availability and existing reservations will be checked again. The complete batch is applied together; if any reservation fails, none of its new reservations are kept.'
+            batch.execution_blocker = _('Availability and existing reservations will be checked again. The complete batch is applied together; if any reservation fails, none of its new reservations are kept.')
 
     def _operational_quantities(self):
         for batch in self:
