@@ -107,3 +107,35 @@ def test_release_600_approved_550_available_is_atomic(self):
 
 
 TestReleaseRemoval.test_release_600_approved_550_available_is_atomic = test_release_600_approved_550_available_is_atomic
+
+
+def test_release_private_attachment_follows_batch_access(self):
+    from odoo.exceptions import AccessError
+    from odoo.tests.common import new_test_user
+    batch, move = self.single()
+    attachment = self.env['ir.attachment'].with_user(self.manager).create(dict(
+        name='Private allocation support evidence.txt', raw=b'Private allocation evidence',
+        res_model=batch._name, res_id=batch.id, mimetype='text/plain'))
+    self.assertFalse(attachment.public)
+    self.assertEqual(attachment.read(['raw'])[0]['raw'], b'Private allocation evidence')
+    company = self.make_company('Private attachment isolated company')
+    foreign = self.make_user('release_foreign_attachment', role='auditor', company_id=company.id, company_ids=[company.id])
+    foreign.group_ids |= self.env.ref('stock.group_stock_manager') | self.env.ref('sales_team.group_sale_manager')
+    outsider = new_test_user(self.env, login='release_attachment_internal', groups='base.group_user,stock.group_stock_manager,sales_team.group_sale_manager')
+    for user in (foreign, outsider):
+        record = attachment.with_user(user).with_context(allowed_company_ids=user.company_ids.ids)
+        with self.assertRaises(AccessError):
+            record.read(['raw'])
+        with self.assertRaises(AccessError):
+            record.write({'name': 'Forged attachment name'})
+        with self.assertRaises(AccessError):
+            record.unlink()
+    rule = self.env['ir.rule'].create(dict(name='Release hidden attachment native source',
+        model_id=self.env['ir.model']._get_id('stock.move'), operation='r', domain=repr([('id', '!=', move.id)])))
+    with self.assertRaises(AccessError):
+        attachment.with_user(self.manager).read(['raw'])
+    rule.unlink()
+    self.assertEqual(attachment.with_user(self.manager).read(['raw'])[0]['raw'], b'Private allocation evidence')
+
+
+TestReleaseRemoval.test_release_private_attachment_follows_batch_access = test_release_private_attachment_follows_batch_access
