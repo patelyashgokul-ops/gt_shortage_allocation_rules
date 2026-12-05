@@ -588,6 +588,7 @@ class Reporting(models.AbstractModel):
                 continue
             key = (scope.product_id.id, scope.product_id.uom_id.id)
             group = groups.setdefault(key, dict(product=scope.product_id.display_name, uom=scope.product_id.uom_id.display_name,
+                product_id=scope.product_id.id, uom_id=scope.product_id.uom_id.id,
                 released=0, event_ids=[]))
             group['released'] += quantity
             group['event_ids'].append(event.id)
