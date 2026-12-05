@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 20.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 17:35+0000\n"
-"PO-Revision-Date: 2026-12-04 17:35+0000\n"
+"POT-Creation-Date: 2026-12-05 00:28+0000\n"
+"PO-Revision-Date: 2026-12-05 00:28+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -912,6 +912,12 @@ msgid "Approved"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Approved Allocation Activity"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_apply_wizard__approved_total
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_batch__approved_allocation_quantity
 msgid "Approved Allocation Quantity"
@@ -1241,6 +1247,7 @@ msgstr ""
 #. odoo-javascript
 #. odoo-python
 #: code:addons/gt_shortage_allocation_rules/models/reporting_evidence.py:0
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_batch__state__cancelled
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_event__new_state__cancelled
@@ -2100,6 +2107,8 @@ msgid "Display Name"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_batch__state__draft
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_event__new_state__draft
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_event__previous_state__draft
@@ -2801,6 +2810,12 @@ msgstr ""
 #. odoo-python
 #: code:addons/gt_shortage_allocation_rules/models/reporting.py:0
 msgid "Historical Priority"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Historical Quantity Activity — Product and Snapshot UoM"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
@@ -3556,6 +3571,22 @@ msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-python
+#: code:addons/gt_shortage_allocation_rules/models/reporting.py:0
+msgid ""
+"Native reservation exceeds current authorization. Use controlled manager "
+"reconciliation before treating this scope as operational."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-python
+#: code:addons/gt_shortage_allocation_rules/models/reporting.py:0
+msgid ""
+"Native reservation exceeds current authorization; use controlled manager "
+"reconciliation."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-python
 #: code:addons/gt_shortage_allocation_rules/models/execution.py:0
 msgid ""
 "Native reservation or delivery attribution differs. Review affected managed "
@@ -3629,6 +3660,14 @@ msgid "No Grouping"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid ""
+"No active managed scopes match this selection. Enable a supported allocation"
+" policy or broaden the warehouse and product filters."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
 #: model_terms:ir.actions.act_window,help:gt_shortage_allocation_rules.action_batch
 msgid "No allocation batch records yet."
 msgstr ""
@@ -3644,6 +3683,14 @@ msgid "No allocation line records yet."
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid ""
+"No allocation policies are configured for this company. Ask an Allocation "
+"Manager to configure and enable a supported policy."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
 #: model_terms:ir.actions.act_window,help:gt_shortage_allocation_rules.action_policy
 msgid "No allocation policy records yet."
 msgstr ""
@@ -3656,6 +3703,20 @@ msgstr ""
 #. module: gt_shortage_allocation_rules
 #: model_terms:ir.actions.act_window,help:gt_shortage_allocation_rules.action_quota
 msgid "No allocation quota records yet."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid ""
+"No current shortage was detected at this refresh. Stock may change before "
+"the next operation."
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "No eligible open demand is present in this managed scope."
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
@@ -4151,6 +4212,7 @@ msgstr ""
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 msgid "Pending Shortage Cases"
 msgstr ""
 
@@ -4321,6 +4383,7 @@ msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_customer__priority
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_line_performance__priority
@@ -4409,12 +4472,19 @@ msgid "Product Variant"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Products With Shortage"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
 #: model_terms:ir.ui.view,arch_db:gt_shortage_allocation_rules.view_generate_form
 msgid "Projected fulfillment coverage (%)"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_policy__strategy__proportional
 msgid "Proportional"
@@ -4444,6 +4514,12 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:gt_shortage_allocation_rules.allocation_summary
 #: model_terms:ir.ui.view,arch_db:gt_shortage_allocation_rules.customer_statement
 msgid "Proposed"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Proposed Allocation Activity"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
@@ -4595,6 +4671,7 @@ msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_customer__quota
 #: model:ir.model.fields,field_description:gt_shortage_allocation_rules.field_gt_allocation_policy__quota_ids
@@ -4754,6 +4831,7 @@ msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_batch__state__rejected
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_event__new_state__rejected
@@ -5043,6 +5121,12 @@ msgstr ""
 #. odoo-python
 #: code:addons/gt_shortage_allocation_rules/models/reporting.py:0
 msgid "Reservation Coverage %"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Reservation Coverage % — One Product"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
@@ -5727,6 +5811,7 @@ msgstr ""
 
 #. module: gt_shortage_allocation_rules
 #. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_batch__state__simulated
 #: model:ir.model.fields.selection,name:gt_shortage_allocation_rules.selection__gt_allocation_event__new_state__simulated
@@ -5808,6 +5893,15 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:gt_shortage_allocation_rules.allocation_summary
 #: model_terms:ir.ui.view,arch_db:gt_shortage_allocation_rules.customer_statement
 msgid "Snapshot UoM"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid ""
+"Snapshot-based coverage appears in Allocation Performance. It describes the "
+"original proposal and approval against demand at simulation; current "
+"reservation coverage uses today's native demand."
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
@@ -6099,6 +6193,12 @@ msgstr ""
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.js:0
 #: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
 msgid "Successfully Applied"
+msgstr ""
+
+#. module: gt_shortage_allocation_rules
+#. odoo-javascript
+#: code:addons/gt_shortage_allocation_rules/static/src/dashboard.xml:0
+msgid "Successfully Applied Activity"
 msgstr ""
 
 #. module: gt_shortage_allocation_rules
