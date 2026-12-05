@@ -131,7 +131,7 @@ def test_release_private_attachment_follows_batch_access(self):
             record.write({'name': 'Forged attachment name'})
         with self.assertRaises(AccessError):
             record.unlink()
-    rule = self.env['ir.rule'].create(dict(name='Release hidden attachment native source',
+    rule = self.env['ir.access'].create(dict(name='Release hidden attachment native source',
         model_id=self.env['ir.model']._get_id('stock.move'), operation='r', domain=repr([('id', '!=', move.id)])))
     with self.assertRaises(AccessError):
         attachment.with_user(self.manager).read(['raw'])
