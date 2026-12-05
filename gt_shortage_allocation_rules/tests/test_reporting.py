@@ -123,6 +123,24 @@ class TestReporting(AllocationCase):
         with self.assertRaises(AccessError):
             batch.event_ids[0].write({'reason': 'tampering'})
 
+    def test_reporting_excess_native_reservation_is_not_valid_coverage(self):
+        batch = self.approved()
+        self.apply(batch)
+        move_line = batch.line_ids[0].stock_move_id.move_line_ids[0]
+        # Deliberate coherent native corruption in the rollback-only test DB.
+        # Public ORM mutation is separately rejected by the unchanged stock hooks.
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=quantity+1 WHERE id=%s', [move_line.id])
+        self.env.cr.execute('UPDATE stock_quant SET reserved_quantity=reserved_quantity+1 WHERE product_id=%s AND location_id=%s',
+                            [self.product.id, self.warehouse.lot_stock_id.id])
+        self.env.invalidate_all()
+        before = self.native()
+        data = self.report()
+        self.assertTrue(data['diagnostics'])
+        self.assertIsNone(data['quantities'])
+        self.assertTrue(any(row['status_code'] in ('drift', 'review') for row in data['reconciliation']))
+        self.assertEqual(self.native(), before)
+
     def test_reporting_unauthorized_rpc_and_export(self):
         for method, args in [('dashboard', [{}]), ('filter_options', []), ('search_customers', ['Dealer']), ('export_csv', ['live', {}]), ('customer_report_action', [{}])]:
             with self.subTest(method=method), self.assertRaises(AccessError):

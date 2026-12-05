@@ -245,6 +245,8 @@ class Reporting(models.AbstractModel):
                 grant_batches = defaultdict(set)
                 for grant in grants:
                     grant_batches[grant.hold_id.id].add(grant.batch_id.name)
+                if any(hold.product_id.uom_id.compare(hold._reserved(), hold._authorization()) > 0 for hold in holds):
+                    raise ValidationError(_('Native reservation exceeds current authorization. Use controlled manager reconciliation before treating this scope as operational.'))
                 protected = {hold.id: min(hold._reserved(), hold._protected_remaining()) for hold in holds}
                 row = dict(id=scope.id, company=values['company_id'].display_name, warehouse=warehouse.display_name,
                     warehouse_id=warehouse.id, product=product.display_name, product_id=product.id,
@@ -267,7 +269,7 @@ class Reporting(models.AbstractModel):
                 row['reserved_move_ids'] = [r['move'] for r in calculation['rows'] if r['reserved'] > 0]
                 row['pending_move_ids'] = [r['move'] for r in calculation['rows'] if r['unmet'] > 0]
                 row['quant_ids'] = [q[0] for q in calculation['source']['quants'] if q[1] in calculation['locations'] and not any(q[4:7])]
-                row['requires_review'] = any(hold.attention for hold in holds)
+                row['requires_review'] = any(hold.attention or hold.product_id.uom_id.compare(hold._reserved(), hold.last_native_reserved) < 0 for hold in holds)
                 summaries.append(row)
                 by_customer = {c['partner']: c for c in calculation['customers']}
                 for partner_id, customer in by_customer.items():
@@ -346,7 +348,8 @@ class Reporting(models.AbstractModel):
                 continue
             remaining = max(0, grant.applied_qty-grant.consumed_qty-grant.released_qty-grant.cancelled_qty)
             reserved = hold._reserved()
-            unexplained = (hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 or
+            excess = hold.product_id.uom_id.compare(reserved, hold._authorization()) > 0
+            unexplained = (excess or hold.product_id.uom_id.compare(reserved, hold.last_native_reserved) < 0 or
                 ('Unexplained native reservation reduction' in (hold.attention or '') and
                  hold.product_id.uom_id.compare(reserved, hold._authorization()) < 0))
             if batch.state == 'closed':
@@ -368,7 +371,8 @@ class Reporting(models.AbstractModel):
                 original_move=hold.root_move_id.id, current_moves=', '.join(str(m.id) for m in hold.move_ids if m.state not in ('done', 'cancel')),
                 approved=line.approved_qty, applied=grant.applied_qty, reserved=current.get(grant.id, 0),
                 delivered=grant.consumed_qty, released=grant.released_qty, cancelled=grant.cancelled_qty,
-                remaining=remaining, status=status, status_code=status_code, reason=hold.attention or '', batch_id=batch.id,
+                remaining=remaining, status=status, status_code=status_code,
+                reason=hold.attention or (_('Native reservation exceeds current authorization; use controlled manager reconciliation.') if excess else ''), batch_id=batch.id,
                 scope_id=hold.scope_id.id))
         return rows
 
