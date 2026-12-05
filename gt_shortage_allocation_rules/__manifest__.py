@@ -9,6 +9,7 @@
     'currency': 'USD',
     'license': 'OPL-1',
     'category': 'Inventory/Inventory',
+    'images': ['static/description/banner.png'],
     'depends': ['stock', 'sale_stock', 'mail', 'web'],
     'data': ['security/security.xml', 'security/ir.access.csv', 'views/allocation_views.xml', 'views/generate_views.xml', 'views/workflow_views.xml', 'views/execution_views.xml', 'views/reporting_views.xml', 'reports/allocation_reports.xml'],
     'assets': {'web.assets_backend': ['gt_shortage_allocation_rules/static/src/dashboard.js', 'gt_shortage_allocation_rules/static/src/dashboard.xml', 'gt_shortage_allocation_rules/static/src/dashboard.scss'], 'web.assets_unit_tests': ['gt_shortage_allocation_rules/static/tests/dashboard.test.js']},
