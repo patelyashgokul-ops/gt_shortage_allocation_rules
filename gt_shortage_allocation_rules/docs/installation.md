@@ -36,6 +36,14 @@ No demo customers, orders or stock are loaded by standard installation. Company
 priority defaults and a batch sequence are initialized. Restrictions apply only
 to explicitly managed product/warehouse scopes.
 
+For distributor-scale workloads, have the database administrator review PostgreSQL
+query planning and JIT settings. Final large-fixture verification uses `jit=off`
+on its disposable database. Default-JIT diagnostics produced prolonged guarded
+snapshot reads. This tuning changes query execution, not permissions or transaction
+safety; it is not applied automatically by the addon. Rehearse your own workload
+before production and allow for slow native stock application. No latency SLA is
+offered, and default-JIT distributor-scale latency is not certified by this release.
+
 For upgrades, back up first, replace the addon, restart all workers and use the
 standard selected-database -u gt_shortage_allocation_rules procedure. Retain
 historical allocation, scope and entitlement data. Do not reset tables or lower

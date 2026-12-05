@@ -14,7 +14,11 @@ reconciliation and closure; immutable application audit evidence; dashboard,
 customer/historical/current reporting, two PDFs and protected CSV export.
 
 Final preparation adds customer documentation, verified USD pricing metadata and
-safe-removal prerequisites. Publication remains subject to final acceptance,
+safe-removal prerequisites. Private snapshot checks validate batch access before
+reusing immutable evidence, avoiding repeated source domains; all public workflow
+and native source authorization remain enforced. Distributor-scale verification
+records PostgreSQL JIT settings explicitly; see installation guidance.
+Publication remains subject to final acceptance,
 approved presentation and exact-package evidence. Consult development release
 reports for actual executed verification rather than treating this feature list
 as proof of every release gate.
